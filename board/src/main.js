@@ -1,3 +1,5 @@
+// The handwriting reader comes first. It gets its files the first time something is read.
+import '../reader/page.js';
 import 'katex/dist/katex.min.css';
 import '@fontsource/atkinson-hyperlegible/latin-400.css';
 import '@fontsource/atkinson-hyperlegible/latin-700.css';
@@ -702,6 +704,7 @@ function toolsFor(c) {
   const flip = (k, pic, name, list = main) => { toggles[k] = ibtn(pic, name, () => change(() => setCard(id, { show: { ...card(id).show, [k]: !on(card(id), k) }, ...(k === 'deg' && !on(card(id), k) && trueAngles(card(id))) }))); list.push(toggles[k]); };
   const add = (pic, name, fn, props, list = main) => list.push(ibtn(pic, name, fn, props)), later = (pic, name, fn, props) => add(pic, name, fn, props, extra), act = (pic, name, fn, props) => add(pic, name, fn, props, acts);
   if (inkOnly) {
+    if (inkReader) { add('graph', 'Graph', () => useInk('graph')); add('text', 'Text', () => useInk('text')); add('solid', '3D', () => useInk('solid')); }
     add('shape', 'Shape: clean up a sketch', () => useShape()); bar();
   }
   if (c && !bare(c)) {
@@ -771,7 +774,7 @@ const stripTools = dock($('strip'), prefs.bar, { save: savePrefs, moved: () => {
 function showTools() {
   const strip = $('strip'), c = single(), hide = !some() || prefs.tool !== 'select' || !$('eqbox').hidden;
   if (hide) { placeFrame(); $('say').hidden = true; strip.hidden = true; $('knobs').hidden = true; if (!some()) stripKey = ''; return; }
-  const inkOnly = !sel.cards.size, key = [c ? c.id + (c.eq || c.shape || c.type) + (c.cut ? c.cut.length : '') + (c.line ? `line${c.line.length}` : '') + (c.of !== undefined ? 'tied' : '') + (c.was ? 'was' : '') + (c.mini || '') + (c.scaled || '') + (c.end ? 'end' : '') + (c.type === 'graph' && `${!!termOf(c)}${!!c.flat}${c.rev?.axis}${!!c.area}${!!c.area?.n}`) + (c.kind || '') + !!c.show?.axes : inkOnly ? 'ink' : [...sel.cards].join(), painting, active(prefs), mode, more, big, knob, acting, filling, marks, c?.shape === 'flat' && [isRegular(c.pts), isPara(c.pts), c.pts.length], c?.type === 'text' && c.text, c?.open, prefs.explain, prefs.bar.free, job ? job.say : heard, !!offer].join('|');
+  const inkOnly = !sel.cards.size, key = [c ? c.id + (c.eq || c.shape || c.type) + (c.cut ? c.cut.length : '') + (c.line ? `line${c.line.length}` : '') + (c.of !== undefined ? 'tied' : '') + (c.was ? 'was' : '') + (c.mini || '') + (c.scaled || '') + (c.end ? 'end' : '') + (c.type === 'graph' && `${!!termOf(c)}${!!c.flat}${c.rev?.axis}${!!c.area}${!!c.area?.n}`) + (c.kind || '') + !!c.show?.axes : inkOnly ? 'ink' : [...sel.cards].join(), !!inkReader, painting, active(prefs), mode, more, big, knob, acting, filling, marks, c?.shape === 'flat' && [isRegular(c.pts), isPara(c.pts), c.pts.length], c?.type === 'text' && c.text, c?.open, prefs.explain, prefs.bar.free, job ? job.say : heard, !!offer].join('|');
   if (key !== stripKey) {
     stripKey = key; rows = {}; toggles = {};
     let [main, extra, acts = []] = c?.mini ? [[ibtn('normal', 'Normal size', () => { const id = c.id; change(() => { setCard(id, { mini: undefined }); settle(id); }); stripKey = ''; refresh(); }), ibtn('expand', 'Expand', () => expand(c.id)), ibtn('trash', 'Delete', drop)], []] : toolsFor(c);
@@ -1048,11 +1051,78 @@ function zoom(id, k, at = null, before = true) {
 /** The + and - buttons in the corner: the board, or the inside of a graph or solid while Pan, Rotate or Expand is on. */
 function zoomNow(k) { const c = single(), inside = c && !c.mini && prefs.tool === 'select' && (big || (mode === 'pan' || (mode === 'turn' && c.type !== 'text' && c.type !== 'tool'))); if (inside) zoom(c.id, k); else if (!big) zoomBoard(k, [board.clientWidth / 2, board.clientHeight / 2]); }
 
-// ---- messages beside the selection. The handwriting reader is left out of this copy.
-let heard = '';
-const job = null;
-function stopReading() { heard = ''; painting = false; if (from) closeEq(); }
-const tell = (s) => { heard = s; refresh(); };
+// ---- reading handwriting, on this computer only
+const local = window.offlineReader || null;
+let inkReader = local && { name: 'offline reader', offline: true }, job = null, heard = '';
+const inside1 = () => !!local && true; // is it read on this computer?
+/** Stops waiting. A request that was already sent still counts, so its answer is remembered for the next press. */
+function stopReading() { job = null; heard = ''; offer = null; painting = false; if (from) closeEq(); }
+const tell = (s, button = null) => { heard = s; offer = button; refresh(); };
+async function offline(list) { say('Reading offline…'); return local.read(list.map((s) => points(page(), s))); }
+const say = (s) => { if (job) { job.say = s; refresh(); } };
+let firstRead = true;
+async function send(list) {
+  if (firstRead) toast('Getting the handwriting reader ready. The first time, this downloads about 36 MB.', 9000);
+  try { const r = await offline(list); firstRead = false; return r; } catch { throw new Error('The handwriting reader could not start. Check the internet connection and try again, or type with the ƒ button.'); }
+}
+options.push({ key: 'check', name: 'Check readings first', hint: 'See what was read, and fix it, before it is graphed or built', when: () => !!inkReader });
+if (local) labelReader = (strokes) => local.label(strokes);
+const read = makeReader(), picked = () => page().strokes.filter((s) => sel.strokes.has(s));
+/** Known ink is used at once. New ink, or a press of Read again, is sent. */
+async function useInk(want, again = false) {
+  if (job) { job.want = want; return; }
+  const list = picked(), book = doc.readings; heard = ''; offer = null;
+  if (!list.length || (want === 'solid' && !again && convert(list, { want: 'solid' }))) return; // the board knows most sketches of solids by itself
+  const pts = list.map((s) => points(page(), s)); let got = read(book, pts, () => send(list, again), again);
+  if (got.r?.said.offline && got.r.said.kind === 'equation' && !got.r.said.graph && inside1() && local.lines(pts) > 1) got = read(book, pts, () => send(list, false), true); // read as one line by an older version
+  if (got.r?.said.offline && got.r.said.by !== 2 && !got.r.said.graph && !got.r.said.solid && inside1()) got = read(book, pts, () => send(list, false), true); // the offline reader has become better since then
+  if (got.r) { act(want, got.r); return; }
+  const me = { want, say: inside1() && (!again || inkReader.offline) ? 'Reading offline…' : `Reading with ${inkReader.name}…` }; job = me; refresh();
+  let r;
+  try { r = await got.wait; } catch (e) { if (job === me) { job = null; tell(e.message, !again && inside1() && !inkReader.offline ? [`Try ${inkReader.name}`, () => useInk(want, true)] : null); } return; }
+  if (book === doc.readings) autosave();
+  if (job === me) { job = null; act(me.want, r); }
+}
+function act(want, r) {
+  const list = picked(), o = r.said, box = bounds(page(), { strokes: new Set(list), cards: new Set() }), guess = `${o.practice ? 'Practice answer, not a real reading. ' : o.offline ? 'Read offline. ' : ''}${o.sure ? 'Check this against your writing.' : 'Part of this is a guess, so check it carefully.'}`;
+  const label = !o.offline ? 'Read again' : inkReader.offline ? null : `Try ${inkReader.name}`; // reading offline twice gives the same answer
+  const retry = label && [label, () => { if (from) closeEq(); useInk(want, true); }], no = (s) => tell(s, retry);
+  const again = () => { $('toast').className = ''; step(true); select({ strokes: new Set(list), cards: new Set() }); useInk(want, true); }; // the board goes back to how it was first
+  const open = (typed, note, swap = false) => {
+    const mine = o[want] === typed; openEq(typed, { box, list, swap, r, typed }, mine ? 'You corrected this earlier.' : note); if (label) $('note').append(' ', btn(...retry));
+    if (prefs.check || !preview()) return; // without the check, it is used at once. Anything that can't be used stays open to be fixed
+    $('eqform').requestSubmit(); toast(`${o.practice ? 'Practice answer: ' : mine || o.sure ? '' : 'Check this: '}${typed}`, 5000, true); if (label) $('toast').append(btn(label, again));
+  };
+  if (want !== 'text' && o[want]) { open(o[want], guess, want === 'solid' && o.kind === 'solid' && o.sketch); return; }
+  if (o.kind === 'none' && o.offline && want === 'solid') { no('No solid was recognized. Join the ends of the lines and draw all the edges you can see, or use the 3D button on the dial.'); return; }
+  if (o.kind === 'none') { no('That could not be read. Write it more clearly, or type it with the ƒ button.'); return; }
+  if (o.kind === 'flat' && want !== 'text') { if (want === 'solid') useShape(list); else no('That looks like a flat shape, not an equation. Try Shape.'); return; }
+  if (want === 'graph') {
+    const e = o.kind === 'equation' ? o.equation : o.kind === 'text' ? equations(o.text).slice(0, 5).join('; ') : null;
+    if (!e) { no(o.kind === 'solid' ? 'That looks like a solid. Try 3D.' : 'No equation was found here.'); return; }
+    open(e, guess); const lost = o.offline ? o.text.split('\n').filter((l) => l === '?').length : 0; if (lost && !$('eqbox').hidden) $('note').prepend('One line could not be read. '); else if (lost) $('toast').firstChild.textContent += '. One line could not be read';
+  } else if (want === 'text') {
+    if (!o.text) { no('There are no words or math to type here.'); return; }
+    const [w, h] = measure(o.text, 40), W = box[2] - box[0], H = box[3] - box[1], z = Math.round(clamp(40 * Math.min(W / w, (H * 1.15) / h), 20, 160)), [tw, th] = measure(o.text, z);
+    const c = { id: newId(), type: 'text', text: o.text, c: list[0].c, size: z, w: tw, h: th, x: box[0], y: Math.max(0, (box[1] + box[3] - th) / 2) };
+    change(() => { const gone = new Set(list); setPage({ strokes: page().strokes.filter((s) => !gone.has(s)), cards: [...page().cards, c] }); }); select(pick1(c.id));
+    toast(o.sure && !o.practice && !o.offline ? 'Changed to text.' : guess, 5000, true);
+    if (label) $('toast').append(btn(label, again));
+  } else {
+    let q = o.kind === 'solid' || o.practice ? fromSketch(o.shape, o.sizes) : null, drawn = o.sketch;
+    if (!q && o.kind === 'equation') try { const s = readShape(o.graph || o.equation); if (s && s.shape !== 'flat') { q = { ...s, missing: [] }; drawn = false; } } catch { /* not a solid */ }
+    if (!q && o.offline) { no('No solid was recognized. Join the ends of the lines and draw all the edges you can see, or use the 3D button on the dial.'); return; }
+    if (!q) { no(o.kind === 'solid' ? 'That isn\'t a solid the board can build. The 3D button on the dial lists them.' : 'That doesn\'t look like a solid. Try Graph or Text.'); return; }
+    const none = q.missing.length ? ` No ${q.missing.join(' or ')} was written, so a standard size is used.` : '';
+    open(callText(q.shape, q.dims), guess + none, drawn);
+  }
+}
+/** When the typed line was changed before it was used, the change is what this ink says from now on. */
+function learn() {
+  const typed = eq.value.trim(), r = from?.r; if (!r || r.said.practice || typed === from.typed) return;
+  const q = preview(); if (q) { correct(r, q.solid ? 'solid' : 'graph', typed); autosave(); }
+}
+$('eqform').addEventListener('submit', learn); $('into').addEventListener('click', learn); // these run before the box closes
 
 // ---- the typing box: equations and solids
 let from = null; // the handwriting that filled the box: { box, list, swap }
@@ -1273,6 +1343,7 @@ $('shapelist').append(el('hr'), btn('Axes', () => { closePops(); closeEq(); addC
 for (const [n, t] of [['Triangle', 'triangle(3,4,5)'], ['Rectangle', 'rectangle(3,4)'], ['Hexagon', 'polygon(6,2)'], ['Circle', 'circle(2)']]) $('shapelist').append(btn(n, () => { closePops(); closeEq(); addFlat(readShape(t)); }));
 const item = (id, label, fn) => $('menu').append(btn(label, () => { closePops(); fn(); }, { id }));
 item('m-site', 'Back to Math, derived', () => { location.href = '../'; });
+item('m-source', 'Reader license and source', () => { open('https://github.com/PokeJinWWI/math-derived', '_blank', 'noopener'); });
 item('m-dark', '', () => { prefs.dark = !prefs.dark; savePrefs(); look(); });
 item('m-names', '', () => { prefs.names = !prefs.names; savePrefs(); look(); dialTools.place(); placeTools(); });
 item('m-set', 'Settings', settingsBox);

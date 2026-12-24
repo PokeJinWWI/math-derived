@@ -17,7 +17,7 @@ An animated formula sheet for honors precalculus: 11 units and 61 formulas. Each
 - **Common mistakes** shows where points get lost, with a graph to fix. **Watch for** lists the ones that go with each formula.
 - Rounded numbers follow the AP rule: three decimal places, with zeros kept.
 - The home page offers "Continue where you left off". Every step also has its own link, so you can bookmark or share one.
-- **Math Board** is a whiteboard for writing, graphs and 3D solids. It has no AI: this copy has the handwriting reader taken out, and the finished site blocks it from sending anything. A student's board is saved in their own browser.
+- **Math Board** is a whiteboard for writing, graphs and 3D solids. It reads handwritten equations and labels with a small model that runs on the student's own computer. It downloads about 36 MB from this site the first time something is read. There is no AI service, account or key, and nothing a student writes is sent anywhere. A student's board is saved in their own browser.
 - **To-do list** (linked on the home page) shows what is still being worked on. Edit it in `src/content/todo.js`.
 
 | Key | What it does |
@@ -58,7 +58,9 @@ Problem types are in `src/content/problems/`, grouped by chapter. Each one lists
 
 ### Updating Math Board
 
-`board/` is a copy of the Math Board app, so don't edit it here. Change the app itself, then run `npm run board:update`. It copies the app from `../blackboard_mathtool` without the AI reader, and stops without changing anything if it can't remove the reader cleanly.
+`board/` is a copy of the Math Board app, so don't edit it here. Change the app itself, then run `npm run board:update`. It copies the app from `../blackboard_mathtool` with its offline reader, takes out everything that talks to an AI service, and stops without changing anything if it can't do that cleanly.
+
+The reader in `board/reader/` is TeXlet, which is under AGPL-3.0 (see `board/reader/LICENSE` and `NOTICE`). So the board has to come with its source code: keep this repository public, and keep **Reader license and source** in the board's menu.
 
 ### Reviewing
 

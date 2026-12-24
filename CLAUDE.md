@@ -31,5 +31,5 @@ A static teaching site (JavaScript, three.js, KaTeX, Vite). It covers honors pre
 ## Working here
 
 - Run `npm test` and `npm run build`. Look at each changed step at phone (375x812) and projector (1920x1080) size, at slider extremes, and halfway between steps (`test/review.html`).
-- `board/` is Math Board for students, copied from `../blackboard_mathtool` by `npm run board:update`, which takes out the AI reader. Never edit `board/` by hand, and never add AI or keys to this site.
+- `board/` is Math Board for students, copied from `../blackboard_mathtool` by `npm run board:update`, with everything except the AI service (Groq) and its helper. The user chose to keep the offline handwriting reader (`board/reader/`), which runs on the student's computer. Never edit `board/` by hand, and never add an AI service or keys to this site.
 - Publishing is the user's step. Do not commit, push or publish unless asked.

@@ -20,3 +20,6 @@ test('an offline reading is still marked as offline after saving', () => {
   const r = { ...shapeOf([[[0, 0, 1], [10, 10, 1]]]), said: { kind: 'equation', sure: true, equation: 'y = x', text: '$y = x$', offline: true } }; assert.equal(cleanReadings([r])[0].said.offline, true);
   assert.ok(!('offline' in cleanReadings([{ ...r, said: { ...r.said, offline: 'yes' } }])[0].said));
 });
+test('set notation and epsilon', () => {
+  const say = (s) => typed(s.split(' ')); assert.equal(say('\\{ x \\in \\mathbb { R } | x > 2 \\}'), '{x ∈ ℝ|x > 2}'); assert.equal(say('\\{ x | x \\leq 5 \\}'), '{x|x <= 5}'); assert.equal(say('x \\epsilon [ 0 , 5 )'), 'x ∈ [0, 5)'); assert.equal(say('( - \\infty , 3 ]'), '(-∞, 3]'); assert.equal(say('y = x + \\epsilon'), 'y = x + ε'); assert.equal(say('y = [ x + 1 ]'), 'y = (x + 1)'); assert.equal(say('A \\cup B'), 'A ∪ B');
+});

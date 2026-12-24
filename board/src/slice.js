@@ -195,3 +195,38 @@ function roundName(shape, D, { n, d }, ring) {
   const tilt = Math.acos(up), side = Math.atan2(D.h, D.r), kind = Math.abs(tilt - side) < 1e-6 ? 'a parabola' : tilt < side ? 'an ellipse' : 'a hyperbola';
   return ends(-h) || kind !== 'an ellipse' ? `part of ${kind}` : 'ellipse';
 }
+
+// ---- the knife: a line drawn over a solid cuts straight in, the way it is seen
+/** The directions of the cuts people usually want: level, upright, and from corner to corner. */
+function usualWays(like) {
+  const { root } = rootOf(like), D = root.dims || {}, out = [[0, 0, 1]], around = (n, s = 0) => { for (let i = 0; i < n; i++) { const a = s + (Math.PI * i) / n; out.push([Math.cos(a), Math.sin(a), 0]); } };
+  if (root.shape === 'box' || root.shape === 'cube') { const [x, y, z] = root.shape === 'cube' ? [D.s, D.s, D.s] : [D.l, D.w, D.h]; out.push([1, 0, 0], [0, 1, 0], ...[[y, x, 0], [y, -x, 0], [z, 0, x], [z, 0, -x], [0, z, y], [0, z, -y]].map(unit)); }
+  else if (root.shape === 'prism' || root.shape === 'pyramid') around(2 * D.n, D.n % 2 ? 0 : Math.PI / (2 * D.n)), around(D.n); else if (root.shape === 'pull') around(4);
+  for (let q = like; q.shape === 'part'; q = q.like) { const n = plane(q.by).n; out.push(n, ...axesOn(n)); } return out;
+}
+/**
+ * from, to: where the line starts and ends on the screen, from the middle of the solid, y up, in the solid's units. view: { right, up, back }.
+ * Returns three points of the cut, or null when the line misses the solid. Common cuts win when the line runs like one of them. near: how close counts, in units.
+ */
+export function knife(like, from, to, { right, up, back }, near) {
+  const { faces, size } = bodyForm(like), way = [to[0] - from[0], to[1] - from[1]], l = Math.hypot(...way); if (l < 0.05 * size) return null; const e = way.map((v) => v / l), f = [-e[1], e[0]], reach = f[0] * from[0] + f[1] * from[1];
+  const flat3 = (p) => [dot(p, right), dot(p, up)], { root, off } = rootOf(like), heart = off.map((v) => -v), ball = root.shape === 'sphere', P = faces.flatMap((q) => q.p), turn3 = ['cylinder', 'cone'].includes(root.shape);
+  { const d = P.map((p) => dot2(flat3(p), f) - reach); if (Math.max(...d) < 1e-6 * size || Math.min(...d) > -1e-6 * size) return null; }
+  const spot = spots(like), marks = [[0, 0, 0], heart, ...spot.corners, ...(turn3 || ball ? [] : spot.lines.map(({ a, b }) => a.map((v, i) => (v + b[i]) / 2)))], cutAt = (n, d) => { const r = ringOf(faces, { n, d }, size); return r && three(r.ring); };
+  let ways = ball && like.shape === 'sphere' ? [[0, 0, 1]] : usualWays(like); if (turn3) { const side = unit([right[0], right[1], 0]); ways = [[0, 0, 1], ...(side.every(Number.isFinite) ? [side] : [])]; }
+  let best = null, least = Infinity; ways.forEach((n, i) => {
+    const s = [dot(n, right), dot(n, up)], seen = Math.hypot(...s); if (seen < 0.42) return; const tilt = Math.asin(Math.min(1, Math.abs(cross2(f, [s[0] / seen, s[1] / seen])))); if (tilt > 0.16) return; // the line has to run the way this cut looks
+    const sign = s[0] * f[0] + s[1] * f[1] < 0 ? -1 : 1, m = n.map((v) => v * sign), mid = dot2(flat3([0, 0, 0]), f), d = ((reach - mid) / (s[0] * f[0] * sign + s[1] * f[1] * sign)), tidy = i < 3 ? 0 : 0.05, cost = tilt + tidy + 0.12 * Math.acos(Math.min(1, seen)); if (cost < least) { least = cost; best = { n: m, d, seen }; }
+  });
+  if (best) { let { n, d } = best, m = (1.25 * near) / best.seen; const go = [...marks].map((p) => dot(p, n)).filter((v) => cutAt(n, v)); for (const [i, v] of go.entries()) if (Math.abs(v - best.d) < (i ? m : 1.4 * m)) { m = Math.abs(v - best.d) / (i ? 1 : 1.4); d = v; } const c = cutAt(n, d); if (c) return c; }
+  // no common cut: straight in along the view. It still catches on corners, middles of edges and the center
+  const seen = (p) => dot2(flat3(p), f) - reach, on = marks.filter((p) => Math.abs(seen(p)) < near).sort((p, q) => Math.abs(seen(p)) - Math.abs(seen(q))); let n = right.map((v, i) => v * f[0] + up[i] * f[1]), d = reach;
+  const a = on[0], b = a && on.find((p) => Math.hypot(flat3(p)[0] - flat3(a)[0], flat3(p)[1] - flat3(a)[1]) > 0.4 * size); if (b) { const g = unit(cross(sub(b, a), back)); n = g; d = dot(g, a); } else if (a) d = dot(n, a);
+  return cutAt(n, d) || cutAt(right.map((v, i) => v * f[0] + up[i] * f[1]), reach);
+}
+const dot2 = (a, b) => a[0] * b[0] + a[1] * b[1], cross2 = (a, b) => a[0] * b[1] - a[1] * b[0];
+/** A common cut by name: 'half', 'level', 'upright', 'front' or 'diagonal'. at: how far along it is, 0 to 1. Three points, or null. */
+export function cutLike(like, how, at = 0.5) {
+  if (how === 'half') return halves(like)[0] || null; const { faces, size } = bodyForm(like), diagonal = usualWays(like).find((v) => Math.abs(v[2]) < 1e-9 && Math.abs(v[0] * v[1]) > 1e-6), n = { level: [0, 0, 1], upright: [1, 0, 0], front: [0, 1, 0], diagonal: diagonal || unit([1, 1, 0]) }[how]; if (!n) return null;
+  const d = faces.flatMap((f) => f.p).map((p) => dot(p, n)), lo = Math.min(...d), r = ringOf(faces, { n, d: lo + (Math.max(...d) - lo) * at }, size); return r && three(r.ring);
+}

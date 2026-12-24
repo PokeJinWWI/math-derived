@@ -10,11 +10,14 @@ import { drawGraph, fitAll, holdBoth, bounds as windowOf } from './graph.js';
 import { drawSolid, cutCard, partCard, halfCard, areaAt, cornerNear, outline, link, turned, basis, SHAPES, defaults, readShape, callText, fromSketch, pickPoint, eye, one } from './solids.js';
 import { nameOf, standard, wayOf, form, spinLines, FLATS } from './forms.js';
 import { fromInk, centered, sides, sideRange, setSide, named as names, isRegular, isPara, lean as leanTo, withSizes, likeDrawn, radii, setRadius, angles } from './shape.js';
-import { plane, faceFlat, partOf, cornersOf, throughCenter, halves, plain, measures, growth, grown, stretched } from './slice.js';
+import { plane, faceFlat, partOf, cornersOf, throughCenter, halves, cutLike, knife as slash, plain, measures, growth, grown, stretched } from './slice.js';
 import { snapLine, cutFlat, halfLines, circleOf } from './plate.js';
-import { match, takeOff, pieceAt, place as placed } from './join.js';
+import { merged, match, takeOff, pieceAt, place as placed } from './join.js';
 import { unfolds, opening, turnedFor } from './net.js';
 import { boxOf, drawnAt, drawnBox, fitTo, swapIn } from './fit.js';
+import { poseOf } from './pose.js';
+import { huesOf, huesFor, letterOf, paint } from './hues.js';
+import { solutions, unmeasured, shown as valueTex } from './solve.js';
 import { place, tex, prose } from './labels.js';
 import { THEMES, INKS, clamp } from './theme.js';
 import { frame, inside } from './lasso.js';
@@ -39,7 +42,7 @@ const ibtn = (pic, name, fn, props = {}) => { const b = btn('', fn, { 'aria-labe
 const board = $('board'), plots = $('plots'), ink = $('ink'), live = $('live'), eq = $('eq'), app = $('app');
 
 // ---- state
-const KEY = 'mathboard-v1', PREF = 'mathboard-prefs';
+const KEY = window.boardName || 'mathboard-v1', PREF = `${window.boardName || 'mathboard'}-prefs`;
 const prefs = { dark: false, tool: 'pen', color: 'ink', width: 5, ...load(PREF) };
 prefs.dial ||= { dock: innerWidth < 700 ? 'bottom' : null, x: 0.9, y: 0.62 }; prefs.bar ||= { free: false, dock: null, x: 0.5, y: 0.75 };
 if (!Array.isArray(prefs.topics)) prefs.topics = []; prefs.course ||= null; // every teaching tool starts off
@@ -54,6 +57,9 @@ let arrow = null; // the piece whose arrow is selected
 let plop = null; // what letting go would do: { id, over } for two graphs, { spots } for two pieces that match
 let filling = null; // what a tap on the solid fills, so it can be dragged out: 'part' or 'face'
 let offer = null; // [name, what it does]: a button beside the message next to the selection
+let knife = false; // the pen is a knife: a line drawn across a shape cuts it
+let pulling = false; // Drag a piece out is on. It stays on until its button is pressed again
+let solving = false; // the Solve list is open
 let more = false, knob = null; // extra tools are showing; which side of a flat shape has a slider
 function load(k) { try { return JSON.parse(localStorage.getItem(k)) || {}; } catch { return {}; } }
 const savePrefs = () => { try { localStorage.setItem(PREF, JSON.stringify(prefs)); } catch { /* private window */ } };
@@ -126,8 +132,8 @@ const chipIcon = (c) => icon(c.type === 'graph' ? 'graph' : c.type === 'tool' ? 
 function titleOf(c) {
   if (c.type === 'tool') return toolOf(c).name;
   if (c.type !== 'graph') return SHAPES[c.shape].form ? nameOf(c) : SHAPES[c.shape].name;
-  const v = Object.entries(c.params), { eqs } = solution(c).all, C = theme().curves;
-  return (eqs.length === 1 ? `<span>${tex(eqs[0].tex)}</span>` : eqs.map((q, i) => `<span style="color:${C[i % C.length]}">${tex(q.tex)}</span>`).join('')) + (v.length ? `<small>${v.map(([a, b]) => tex(`${a} = ${b}`)).join(', ')}</small>` : '');
+  const v = Object.entries(c.params), { eqs } = solution(c).all, C = theme().curves, H = huesFor(c, theme());
+  return (eqs.length === 1 ? `<span>${tex(paint(eqs[0].tex, H))}</span>` : eqs.map((q, i) => `<span style="color:${C[i % C.length]}">${tex(paint(q.tex, H))}</span>`).join('')) + (v.length ? `<small>${v.map(([a, b]) => tex(paint(`${a} = ${b}`, H))).join(', ')}</small>` : '');
 }
 /** Typed words and math, as a block of lines. */
 function words(c, T) {
@@ -362,7 +368,7 @@ const some = () => sel.strokes.size + sel.cards.size > 0;
 /** The one graph, model or text that is selected by itself, if any. */
 const single = () => (sel.cards.size === 1 && !sel.strokes.size ? card([...sel.cards][0]) : null);
 const same = (a, b) => a.strokes.size === b.strokes.size && a.cards.size === b.cards.size && [...a.strokes].every((s) => b.strokes.has(s)) && [...a.cards].every((c) => b.cards.has(c));
-function select(s) { arrow = null; if (same(s, sel)) { refresh(); return; } stopReading(); sel = s; if (!big) mode = 'move'; more = acting = false; filling = knob = null; marks = []; refresh(); }
+function select(s) { arrow = null; if (same(s, sel)) { refresh(); return; } stopReading(); sel = s; if (!big) mode = 'move'; more = acting = solving = false; filling = knob = null; marks = []; refresh(); }
 /** Between information, where a solid is moved and read, and Interact, where it is turned and changed. */
 function interact(go) { acting = go; filling = knob = null; marks = []; more = false; mode = go || big ? 'turn' : 'move'; stripKey = ''; refresh(); }
 const pick1 = (id) => ({ strokes: new Set(), cards: new Set([id]) });
@@ -385,6 +391,21 @@ function toggleCut(id) {
   change(() => { if (flat ? c.line : c.cut) { setCard(id, none); return; } if (!flat) { setCard(id, { cut: [] }); return; } const d = lineOn(c), a = leanOf(c), back = ([x, y]) => [x * Math.cos(a) + y * Math.sin(a), y * Math.cos(a) - x * Math.sin(a)], line = d && snapLine(c, back(d.a), back(d.b), snapNear(c), a); setCard(id, { line: line || [] }); if (line) setPage({ strokes: page().strokes.filter((s) => s !== d.stroke) }); });
   filling = null; stripKey = ''; refresh();
 }
+/** The knife is a kind of pen. A line from a to b, drawn across a shape, cuts straight in, the way it is seen. Returns the shape that was cut. on: the one that is being cut already. */
+function slashAt(a, b, on = null) {
+  const crossed = (c) => { const P = drawnAt(c), side = (p, q, z) => (q[0] - p[0]) * (z[1] - p[1]) - (q[1] - p[1]) * (z[0] - p[0]); return inside(a, P) || inside(b, P) || P.some((p, i) => { const q = P[(i + 1) % P.length]; return side(a, b, p) * side(a, b, q) < 0 && side(p, q, a) * side(p, q, b) < 0; }); };
+  for (const c of on ? [card(on)] : [...page().cards].reverse()) {
+    if (c?.type !== 'solid' || c.mini || !(isPlate(c) || standard(c)) || !crossed(c)) continue; const [p, q] = [a, b].map(([x, y]) => [x - c.x, y - c.y - HEAD]), flat = c.shape === 'flat', v = eye(c, c.w, c.h), at = ([x, y]) => [(x - c.w / 2) / v.k, (c.h / 2 - y) / v.k];
+    const l = flat ? snapLine(c, onShape(c, p), onShape(c, q), snapNear(c), leanOf(c)) : slash(standard(c), at(p), at(q), v, 15 / S / v.k); if (!l) continue; if (JSON.stringify(l) !== JSON.stringify(flat ? c.line : c.cut)) setCard(c.id, flat ? { line: l } : { cut: l }); return c.id;
+  } return on;
+}
+/** While the knife is drawn: a straight line, and the cut it makes. */
+function slashing(e) { const g = live.getContext('2d'), a = stroke.pts[0], b = spot(e); stroke.to = b; if (Math.hypot(b[0] - a[0], b[1] - a[1]) * S > 12) stroke.on = slashAt(a, b, stroke.on); clearLive(); onBoard(g, S * dpr); g.beginPath(); g.moveTo(a[0], a[1]); g.lineTo(...b); g.lineWidth = 2.5 / S; g.lineCap = 'round'; g.setLineDash([9 / S, 6 / S]); g.strokeStyle = theme().section; g.stroke(); g.setLineDash([]); refresh(); }
+/** The knife is lifted. A tap on a shape that is cut separates it. */
+function slashed(s) {
+  clearLive(); const a = s.pts[0], b = s.to || a; if (Math.hypot(b[0] - a[0], b[1] - a[1]) * S < 10) { doc = s.before; const c = cardAt(page().cards, a); if (c && cutDone(c) && c.type === 'solid') { splitUp(c.id); select(nothing()); } else if (c?.type === 'solid') toast('Draw a line across it first.'); refresh(); return; }
+  commit(s.before); if (!s.on) toast('Draw the line all the way across a solid or shape.'); else toast('Tap it to separate the pieces.', 5000, true); refresh();
+}
 const snapNear = (c) => 15 / S / eye(c, c.w, c.h).k;
 /** A point of a flat shape's card, in the shape's own directions. */
 const onShape = (c, [x, y]) => { const { k, right, up } = eye(c, c.w, c.h), a = (x - c.w / 2) / k, b = (c.h / 2 - y) / k; return [a * right[0] + b * up[0], a * right[1] + b * up[1]]; };
@@ -405,7 +426,7 @@ function letGo(ids) { const p = page(); setPage({ strokes: p.strokes.map((s) => 
 /** Split: the original gives way to its two parts, a little apart. */
 function splitUp(id) {
   const c = card(id); if (tied(c) || !cutDone(c)) return; const { k, P, right, up, back } = eye(c, c.w, c.h), view = [...right, ...up, ...back], flat = c.shape === 'flat', two = flat && cutFlat(c, c.line), at = (p) => { const [x, y] = P(p); return [c.x + x, c.y + HEAD + y]; };
-  const made2 = ['-', '+'].map((side) => { const look = c.tints?.[side] !== undefined && c.out?.includes(side) ? { tint: c.tints[side] } : {}; if (flat) return placed({ shape: 'flat', pts: two[side].pts, round: two[side].round, scaled: !!c.scaled, show: { ...c.show, ...(c.show?.sides === undefined && !c.scaled && { sides: false, corners: false }) }, ...(c.sec ? { sec: true } : c.tint !== undefined && { tint: c.tint }), ...look }, at([...two[side].mid, 0]), k, view); const part = { shape: 'part', ...partOf(c), side }, { middle } = eye({ ...part, dims: {}, rot: c.rot, zoom: 1 }, 100, 100).F, show = { axes: false }; return placed({ ...(Object.keys(look).length ? part : plain(part) || part), show, ...look }, at(middle), k, view); });
+  const made2 = ['-', '+'].map((side) => { const look = c.tints?.[side] !== undefined && c.out?.includes(side) ? { tint: c.tints[side] } : {}; if (flat) return placed({ shape: 'flat', pts: two[side].pts, round: two[side].round, scaled: !!c.scaled, show: { ...c.show, ...(c.show?.sides === undefined && !c.scaled && { sides: false, corners: false }) }, ...(c.sec ? { sec: true } : c.tint !== undefined && { tint: c.tint }), ...look }, at([...two[side].mid, 0]), k, view); const part = { shape: 'part', ...partOf(c), side }, { middle } = eye({ ...part, dims: {}, rot: c.rot, zoom: 1 }, 100, 100).F, show = { axes: false }; const own = Object.keys(look).length ? part : plain(part) || part; return placed({ ...own, ...unmeasured(own, [c]), show, ...look }, at(middle), k, view); });
   const mids = made2.map((q) => [q.x + q.w / 2, q.y + q.h / 2]), d = [mids[1][0] - mids[0][0], mids[1][1] - mids[0][1]], l = Math.hypot(...d), u = l * S > 8 ? d.map((v) => v / l) : [1, 0], along = (q) => outline(q).map(([x, y]) => (q.x + x) * u[0] + (q.y + y) * u[1]), gap = Math.max(...along(made2[0])) - Math.min(...along(made2[1])) + 26 / S, ids = [newId(), newId()];
   made2.forEach((q, i) => { const s = ((i ? 1 : -1) * gap) / 2; q.x += u[0] * s; q.y += u[1] * s; }); // both parts stay on the screen
   { const v = seen(), P = made2.flatMap((q) => outline(q).map(([x, y]) => [q.x + x, q.y + HEAD + y])), b = spread(P.map(([x, y]) => [x, y, x, y])), m = 16 / S, fit = (lo, hi, a, z) => (hi - lo > z - a - 2 * m ? 0 : lo < a + m ? a + m - lo : hi > z - m ? z - m - hi : 0), d2 = big ? [0, 0] : [fit(b[0], b[2], v[0], v[2]), fit(b[1], b[3], v[1], v[3])]; for (const q of made2) { q.x += d2[0]; q.y += d2[1]; } }
@@ -415,7 +436,7 @@ function splitUp(id) {
 // ---- putting things together by dragging one onto the other
 /** The piece that the dragged one would snap to: { q, card, spots }, or null. */
 function partner(id) { const c = card(id); if (c?.type !== 'solid' || c.mini || big) return null; for (const q of [...page().cards].reverse()) { if (q.id === id || q.type !== 'solid' || q.mini) continue; const [a, b] = [plot(q), plot(c)], m = 40 / S; if (a[0] > b[2] + m || b[0] > a[2] + m || a[1] > b[3] + m || b[1] > a[3] + m) continue; const z = match(q, c, 46 / S); if (z) return { q, ...z }; } return null; }
-function joinUp(id) { const z = partner(id); if (!z) return false; const c = card(id); if (tied(c) || tied(z.q)) return true; const n = newId(); letGo([id, z.q.id]); setPage({ cards: [...page().cards, { ...z.card, id: n, x: Math.round(z.card.x * 100) / 100, y: Math.round(z.card.y * 100) / 100 }] }); select(pick1(n)); return true; }
+function joinUp(id) { const z = partner(id); if (!z) return false; const c = card(id); if (tied(c) || tied(z.q)) return true; const n = newId(), q = merged({ ...z.card, id: n, x: Math.round(z.card.x * 100) / 100, y: Math.round(z.card.y * 100) / 100 }); letGo([id, z.q.id]); setPage({ cards: [...page().cards, q] }); select(pick1(n)); if (q.shape !== 'joined') toast(`${SHAPES[q.shape].form ? nameOf(q) : SHAPES[q.shape].name}.`, 6000, true); return true; }
 const plainGraph = (c) => c?.type === 'graph' && !c.mini && !c.rev && !c.end;
 const SNAP = ['type', 'eq', 'params', 'pi', 'view', 'w', 'h', 'show', 'flat', 'area', 'auto'], snapOf = (c) => ({ id: 'was', x: 0, y: 0, ...Object.fromEntries(SNAP.filter((k) => c[k] !== undefined).map((k) => [k, c[k]])) });
 /** The equations of two graphs on one set of axes: { eq, all }, or a message when that isn't possible. */
@@ -460,8 +481,10 @@ function stretch(c, dims) {
 
 /** The model whose letter or number is at this point. On a small shape it can be past the edge of the card. */
 const numberAt = (cards, at) => [...cards].reverse().find((c) => c.type === 'solid' && !c.mini && views.get(c.id)?.hits?.some((l) => holds(l.rect, [at[0] - c.x, at[1] - c.y - HEAD])));
-/** A tap with the Select tool. */
+let lastTap = null; // the shape that was just tapped, for a second tap
+/** A tap with the Select tool. Two quick taps on a solid or shape open Interact. */
 function tapAt(e) {
+  { const c = cardAt(shown().cards, spot(e)), now = performance.now(), twice = lastTap && c && lastTap.id === c.id && now - lastTap.t < 380 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 24; lastTap = c && !acting ? { id: c.id, t: now, x: e.clientX, y: e.clientY } : null; if (twice && c.type === 'solid' && !c.mini && !acting && !big) { lastTap = null; select(pick1(c.id)); interact(true); return; } }
   const at = spot(e), p = shown(), top = cardAt(p.cards, at), c = (!top || (top.type === 'solid' && !top.mini && !inside(at, drawnAt(top))) ? numberAt(p.cards, at) : null) || top;
   if (c?.type === 'cover') { select(pick1(c.id)); change(() => setCard(c.id, { open: c.open ? undefined : true })); return; } // one tap shows what is under it, another hides it again
   if (c?.mini) { change(() => { setCard(c.id, { mini: undefined }); settle(c.id); }); select(pick1(c.id)); reveal(c.id); return; }
@@ -528,7 +551,7 @@ function grab(e) {
     const { k } = eye(c, c.w, c.h), i = c.line.findIndex((q) => Math.hypot(q[0] - p0[0], q[1] - p0[1]) * k < 24 * S0); if (i >= 0) { const o = c.line[1 - i]; return { move(m) { const n = face(solo.id), line = draw(o, onShape(n, inCard(n, m))); if (line) setCard(solo.id, { line }); } }; }
   }
   if (acting && solo?.type === 'solid' && !big && !holds(plot(c), at)) { const c0 = cam; return { move(m) { look2(c0[0] - (m.clientX - e.clientX) / S, c0[1] - (m.clientY - e.clientY) / S, S); } }; } // beside the solid, dragging moves the board
-  if (!acting && !big) { const q = pullOut(at, p); if (q) return q; }
+  if (!acting && !big && pulling) { const q = pullOut(at, p); if (q) return q; }
   const corner = cornerAt(at);
   const kept2 = [...sel.cards].map(card).find((q) => q?.of !== undefined && !sel.cards.has(q.of)); // a tied piece keeps the size of its solid
   if (kept2 && (corner >= 0 || mode === 'size') && !big) { tied(kept2); return { move() {} }; }
@@ -611,13 +634,11 @@ function convert(list, { want, still = false, before = doc } = {}) {
   const of = new Map(list.map((s) => [points(page(), s), s])), q = sketchOf([...of.keys()]); if (!q || (want === 'solid' && !q.solid)) return null;
   const { got, labels, size } = q, gone = q.drawing.map((p) => of.get(p)), rest = q.others.map((l) => l.map((p) => of.get(p))), also = () => { for (const l of rest) convert(l, { want, still: true }); }; let id;
   if (q.solid) {
-    id = addShape(got.shape, got.dims, { box: boxOf(q.drawing.flat()), list: gone, swap: true, still, before }); toast(still ? `${SHAPES[got.shape].name}.` : `${SHAPES[got.shape].name}. Tap a number on it to set its size.`, 6000, true);
-    refine(id, labels, of, (read) => { const dims = {}, tags = {}, used = [], said = []; for (const r of read) { const z = !r.degrees && sizeFor(got, r, r.at, size); if (!z || z.key in dims || z.key in tags) continue; used.push(r); if (z.tag) { tags[z.key] = z.tag.replace('\\theta', 'θ'); said.push(tags[z.key]); } else { dims[z.key] = z.value; said.push(`${z.key} = ${z.value}`); } } const c = card(id); return { patch: { dims: { ...c.dims, ...dims }, ...(Object.keys(tags).length && { tags: { ...c.tags, ...tags } }) }, used, said }; });
+    id = addShape(got.shape, got.dims, { box: boxOf(q.drawing.flat()), list: gone, swap: true, free: true, still, before }); toast(still ? `${SHAPES[got.shape].name}.` : `${SHAPES[got.shape].name}. Tap a letter on it to give it a size.`, 6000, true);
+    refine(id, labels, of, (read) => { const dims = {}, tags = {}, used = [], said = []; for (const r of read) { const z = !r.degrees && sizeFor(got, r, r.at, size); if (!z || z.key in dims || z.key in tags) continue; used.push(r); if (z.tag) { tags[z.key] = z.tag.replace('\\theta', 'θ'); said.push(tags[z.key]); } else { dims[z.key] = z.value; said.push(`${z.key} = ${z.value}`); } } const c = card(id); return { patch: { dims: { ...c.dims, ...dims }, tags: { ...untag(c, ...Object.keys(dims)).tags, ...tags } }, used, said }; });
     also(); return id;
   }
-  const { span } = centered(got.pts), u = 4 / span, { pts, move } = centered(got.pts, u), l = got.line?.map(move), w = l && wayOf(pts, ...l);
-  const n = { type: 'solid', shape: 'flat', dims: {}, pts, round: got.round, rot: FACE, zoom: 1, show: {}, ...(w && { way: w.way, at: +clamp(w.at, 0.05, 0.95).toFixed(3) }) };
-  id = newId(); setPage(swapIn(page(), gone, { id, ...fitTo(n, boxOf(got.pts.map(([x, y]) => [x, -y]))) })); commit(before);
+  id = newId(); setPage(swapIn(page(), gone, { id, ...flatModel(got) })); commit(before);
   if (still) toast(`${nameOf(card(id))}.`, 6000, true); else select(pick1(id));
   refine(id, labels, of, (read) => {
     const f = flatLabels(got.pts.map(([x, y]) => [x, -y]), got.round, read, size), was = card(id); if (!f.used.length || was.shape !== 'flat') return null;
@@ -627,6 +648,16 @@ function convert(list, { want, still = false, before = doc } = {}) {
     const p = withSizes(was.pts, f.side, f.angle); return p ? done({ pts: likeDrawn(p, was.pts), ...(sized && { scaled: true }), tags: { ...was.tags, ...unwritten(p, f, sized), ...f.tags } }) : done({ tags: { ...was.tags, ...asWritten(f) } }, true);
   });
   also(); return id;
+}
+/** The clean card for a flat sketch, where it was drawn. */
+function flatModel(got) {
+  const { span } = centered(got.pts), u = 4 / span, { pts, move } = centered(got.pts, u), l = got.line?.map(move), w = l && wayOf(pts, ...l);
+  return fitTo({ type: 'solid', shape: 'flat', dims: {}, pts, round: got.round, rot: FACE, zoom: 1, show: {}, ...(w && { way: w.way, at: +clamp(w.at, 0.05, 0.95).toFixed(3) }) }, boxOf(got.pts.map(([x, y]) => [x, -y])));
+}
+/** The same for a solid: turned the way it was drawn, with its proportions. free: sizes that were only drawn stay letters. */
+function solidModel(shape, dims, pts, box, free) {
+  const slice = shape === 'slice', c = { type: 'solid', shape, dims, show: {}, rot: slice ? [-1.25, 0.22] : VIEWS[0], zoom: 1, w: 460, h: 400 }, pose = poseOf({ shape, dims }, pts, { sizes: free }); if (pose) Object.assign(c, { turn: pose.turn, dims: pose.dims });
+  if (free) c.tags = Object.fromEntries(Object.keys(SHAPES[shape].dims).filter((k) => k !== 'n').map((k) => [k, k])); return fitTo(c, box);
 }
 /** Only what was written shows as a number. Other sides keep a letter, so the picture never gives an answer away. */
 function unwritten(p, f, sized) {
@@ -662,7 +693,7 @@ function drawn(s) { const now = performance.now(); if (fresh.length && now - fre
 /** Is this stroke on its graph or model, and not only in the empty margin around a model? */
 function onDrawing(s) { const c = card(s.k); if (c?.type !== 'solid') return true; const a = drawnBox(c), b = inkBox(points(page(), s), s.w); return a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1]; }
 function notice() {
-  if (stroke || held || prefs.tool !== 'pen' || laser) return; const all = new Set(page().strokes), auto = shaping, list = fresh.filter((q) => all.has(q.s) && q.shaping === auto && (auto || !q.s.k || !onDrawing(q.s))).map((q) => q.s); if (!list.length) return;
+  if (stroke || held || prefs.tool !== 'pen' || laser || knife) return; const all = new Set(page().strokes), auto = shaping, list = fresh.filter((q) => all.has(q.s) && q.shaping === auto && (auto || !q.s.k || !onDrawing(q.s))).map((q) => q.s); if (!list.length) return;
   if (auto && made && card(made.id) === made.card && more2(list)) return;
   const at = list.map((s) => points(page(), s)), q = pausedSketch(at, ((auto ? 50 : 130) * base()) / S, auto); if (!q) return; const own = new Set([...q.drawing, ...q.labels.flat()]), mine = list.filter((_, i) => own.has(at[i])), name = q.solid ? SHAPES[q.got.shape].name : nameOf({ shape: 'flat', pts: tidyPts(q.got), round: q.got.round }).replace(/^.*triangle$/, 'Triangle');
   if (auto) { const pts = new Map(mine.map((s) => [s, points(page(), s)])), id = convert(mine, { still: true }); if (id) made = { id, card: card(id), solid: q.solid, shape: q.got.shape, list: mine.map((s) => free(s, pts.get(s))) }; fresh = []; return; }
@@ -709,7 +740,7 @@ function toolsFor(c) {
   }
   if (c && !bare(c)) {
     if (!big && c.type !== 'solid') M('move', 'move', 'Move'); if (c.type === 'graph') { if (c.rev) M('turn', 'turn', 'Rotate'); M('pan', 'pan', 'Pan the graph'); }
-    if (c.type === 'solid') add('act', 'Interact', () => interact(true)); if (c.of !== undefined) add('unlink', 'Unlink', () => unlink(id)); if (c.shape === 'joined' && !big) M('apart', 'apart', 'Pull a piece off'); if (c.type === 'solid' && !big && c.of === undefined && cutDone(c)) add('split', 'Split into two', () => splitUp(id)); bar();
+    if (c.type === 'solid') add('act', 'Interact', () => interact(true)); if (c.of !== undefined) add('unlink', 'Unlink', () => unlink(id)); if (c.shape === 'joined' && !big) M('apart', 'apart', 'Pull a piece off'); if (c.type === 'solid' && !big && c.of === undefined && cutDone(c)) add('split', 'Split into two', () => splitUp(id)); if (c.type === 'solid' && !big && (pulling || cutDone(c) || c.out?.length)) add('pullout', 'Drag a piece out', () => { pulling = !pulling; stripKey = ''; refresh(); }, { 'aria-pressed': String(pulling) }); if (c.type === 'solid' && solutions(c).length) add('solve', 'Solve', toggleSolve, { 'aria-pressed': String(solving) }); bar();
   }
   if (c?.type === 'graph' && (c.flat || c.area)) {
     const R = c.rev?.axis, A = (axis, pic, name, lit = R === axis) => add(pic, name, () => spinOn(id, axis), { 'aria-pressed': String(lit) });
@@ -726,6 +757,7 @@ function toolsFor(c) {
   }
   if (c?.type === 'tool') {
     const T = toolOf(c); for (const [k, q] of Object.entries(T.kinds || {})) add(q.icon, q.name, () => { tour = null; const { kind, dims, t, eq: text } = T.start(k); change(() => setCard(id, { kind, dims, t, ...(text && { eq: text }), show: { ...card(id).show, answer: false } })); }, { 'aria-pressed': String(c.kind === k) });
+    if (T.cases) { for (const [k, [pic, name]] of Object.entries(T.cases(c))) add(pic, name, () => { tour = null; const now = card(id); change(() => setCard(id, { dims: { ...now.dims, a: T.cases(now)[k][2] }, t: 0, show: { ...now.show, answer: false } })); stripKey = ''; playTool(id); }, { 'aria-pressed': String(T.caseOf(c) === k) }); bar(); }
     if (T.typed) add('edit', 'Type your own', () => edit(id)); if (T.kinds) bar(); for (const [k, [pic, name]] of Object.entries(T.toggles || {})) flip(k, pic, name);
   }
   if (!c && !big && !sel.strokes.size && sel.cards.size > 1 && [...sel.cards].every((q) => plainGraph(card(q)))) { add('combine', 'Combine the graphs', () => { const [a, ...l] = [...sel.cards]; let ok = true; change(() => { for (const q of l) ok = ok && combine(card(a), card(q)); }); if (ok) { select(pick1(a)); reveal(a); } }); bar(); }
@@ -739,6 +771,7 @@ function toolsFor(c) {
       if (c.shape === 'net') { act('net', 'Fold it up', () => unfold(id), { 'aria-pressed': 'true' }); act('play', 'Play', () => start(id)); act('view', 'Straighten', () => change(() => setCard(id, turnedFor(card(id))))); }
       if (c.pts && c.shape !== 'flat') act('play', 'Play', () => start(id));
       if (unfolds(c)) act('net', 'Unfold', () => unfold(id));
+      if (solutions(c).length) act('solve', 'Solve', toggleSolve, { 'aria-pressed': String(solving) });
       if (standard(c)) { act('cut', 'Slice', () => toggleCut(id), { 'aria-pressed': String(!!c.cut) }); act('half', 'Cut in half', () => halve(id)); if (cutDone(c)) act('split', 'Split into two', () => splitUp(id)); for (const [k, pic, name] of [...(c.cut?.length === 3 ? [['part', 'fill', 'Fill a part']] : []), ...(standard(c).shape === 'sphere' ? [] : [['face', 'face', 'Fill a face']])]) act(pic, name, () => { filling = filling === k ? null : k; marks = []; stripKey = ''; refresh(); }, { 'aria-pressed': String(filling === k) }); }
       if (c.cut?.length === 3) flip('name', 'name', 'Name the cut');
       if ((!c.pts && c.shape !== 'joined' && c.shape !== 'net' && (c.shape !== 'part' || c.of === undefined)) || (c.scaled && ['spin', 'pull'].includes(c.shape))) flip('dims', 'dims', 'Measurements', c.pts ? extra : main);
@@ -769,12 +802,23 @@ function mathIn(text) {
   if (!eqs && !solid && /^\$[^$\n]+\$$/.test(text.trim())) eqs = plain; if (eqs) try { if (!readCurve(eqs)) readAll(eqs); } catch { eqs = null; }
   return [eqs, solid];
 }
+// ---- Solve: a list of what can be found. Each answer stays hidden until its name is tapped, and then it is drawn on the shape too
+function toggleSolve() { solving = !solving; stripKey = ''; refresh(); }
+function fillSolve(c) {
+  const box = $('solve'), list = solving && c?.type === 'solid' ? solutions(c) : []; box.hidden = !list.length; if (!list.length) return; const top = box.scrollTop;
+  box.replaceChildren(...list.map((q) => { const lit = !!c.solved?.includes(q.k), b = btn(q.name, () => { const was = card(c.id).solved || [], l = lit ? was.filter((k) => k !== q.k) : [...was, q.k]; change(() => setCard(c.id, { solved: l.length ? l : undefined })); }, { 'aria-pressed': String(lit) }); if (lit) { const v = el('span'); v.innerHTML = tex(paint(valueTex(q.v), huesFor(c, theme(), c.shape === 'flat' && !c.round ? names(c.pts, c.tags).sides : []))); b.append(v); } return b; })); box.scrollTop = top; box.of = c;
+}
+/** Beside the shape, on the side with more room. */
+function placeSolve(c) {
+  const box = $('solve'); if (box.hidden) return; const b = big ? null : core(face(c.id)), W = app.clientWidth, H = app.clientHeight, w = box.offsetWidth, h = box.offsetHeight, [x0, y0] = b ? scr(b) : [W, 0], [x1, y1] = b ? scr(b.slice(2)) : [W, H], right = W - x1 >= w + 30, left = x0 >= w + 30;
+  const x = right ? x1 + 18 : left ? x0 - w - 18 : (W - w) / 2, y = right || left ? (y0 + y1 - h) / 2 : y0 > H - y1 ? 8 : H - h - 120; box.style.left = `${clamp(x, 8, Math.max(8, W - w - 8))}px`; box.style.top = `${clamp(y, 8, Math.max(8, H - h - 8))}px`;
+}
 const uncut = (q) => (q.cut || q.out ? { cut: undefined, out: undefined, tints: undefined } : {});
 const stripTools = dock($('strip'), prefs.bar, { save: savePrefs, moved: () => {} });
 function showTools() {
   const strip = $('strip'), c = single(), hide = !some() || prefs.tool !== 'select' || !$('eqbox').hidden;
-  if (hide) { placeFrame(); $('say').hidden = true; strip.hidden = true; $('knobs').hidden = true; if (!some()) stripKey = ''; return; }
-  const inkOnly = !sel.cards.size, key = [c ? c.id + (c.eq || c.shape || c.type) + (c.cut ? c.cut.length : '') + (c.line ? `line${c.line.length}` : '') + (c.of !== undefined ? 'tied' : '') + (c.was ? 'was' : '') + (c.mini || '') + (c.scaled || '') + (c.end ? 'end' : '') + (c.type === 'graph' && `${!!termOf(c)}${!!c.flat}${c.rev?.axis}${!!c.area}${!!c.area?.n}`) + (c.kind || '') + !!c.show?.axes : inkOnly ? 'ink' : [...sel.cards].join(), !!inkReader, painting, active(prefs), mode, more, big, knob, acting, filling, marks, c?.shape === 'flat' && [isRegular(c.pts), isPara(c.pts), c.pts.length], c?.type === 'text' && c.text, c?.open, prefs.explain, prefs.bar.free, job ? job.say : heard, !!offer].join('|');
+  if (hide) { placeFrame(); $('say').hidden = true; strip.hidden = true; $('knobs').hidden = true; $('solve').hidden = true; if (!some()) stripKey = ''; return; }
+  const inkOnly = !sel.cards.size, key = [c ? c.id + (c.eq || c.shape || c.type) + (c.cut ? c.cut.length : '') + (c.line ? `line${c.line.length}` : '') + (c.of !== undefined ? 'tied' : '') + (c.was ? 'was' : '') + (c.mini || '') + (c.scaled || '') + (c.end ? 'end' : '') + (c.type === 'graph' && `${!!termOf(c)}${!!c.flat}${c.rev?.axis}${!!c.area}${!!c.area?.n}`) + (c.kind || '') + (toolOf(c)?.caseOf ? toolOf(c).caseOf(c) + (c.dims.angle >= 90) : '') + !!c.show?.axes : inkOnly ? 'ink' : [...sel.cards].join(), !!inkReader, painting, active(prefs), mode, more, big, knob, acting, filling, pulling, solving, !!c?.out, marks, c?.shape === 'flat' && [isRegular(c.pts), isPara(c.pts), c.pts.length], c?.type === 'text' && c.text, c?.open, prefs.explain, prefs.bar.free, job ? job.say : heard, !!offer].join('|');
   if (key !== stripKey) {
     stripKey = key; rows = {}; toggles = {};
     let [main, extra, acts = []] = c?.mini ? [[ibtn('normal', 'Normal size', () => { const id = c.id; change(() => { setCard(id, { mini: undefined }); settle(id); }); stripKey = ''; refresh(); }), ibtn('expand', 'Expand', () => expand(c.id)), ibtn('trash', 'Delete', drop)], []] : toolsFor(c);
@@ -782,12 +826,13 @@ function showTools() {
     const dots = extra.length ? ibtn('more', more ? 'Fewer tools' : 'More tools', () => { more = !more; stripKey = ''; refresh(); }, { 'aria-expanded': String(more) }) : null;
     if (prefs.bar.free) stripTools.fill([...(more ? extra : main).filter(Boolean), ...(dots ? [dots] : [])]);
     else { strip.className = 'tools'; strip.replaceChildren(el('div', { className: 'row' }, ...[...main, dots].filter((q, i, a) => q !== null || (i && i < a.length - 1 && a[i - 1] !== null)).map((q) => q || el('hr')))); const row = more ? extra : []; if (row.length) strip.append(el('div', { className: 'row' }, ...row)); }
-    const say = $('say'), wait = filling === 'face' ? (standard(c) && cornersOf(standard(c)).length > 2 ? 'Tap the corners of a face.' : 'Tap a face.') : filling ? 'Tap a part.' : acting && c?.cut && c.cut.length < 3 ? `Tap ${['three points', 'two more points', 'one more point'][c.cut.length]}.` : acting && c?.line && c.line.length < 2 ? 'Draw a line across.' : '', line = job ? job.say : heard || wait;
+    const say = $('say'), wait = pulling && !acting ? 'Drag a piece out.' : filling === 'face' ? (standard(c) && cornersOf(standard(c)).length > 2 ? 'Tap the corners of a face.' : 'Tap a face.') : filling ? 'Tap a part.' : acting && c?.cut && c.cut.length < 3 ? `Tap ${['three points', 'two more points', 'one more point'][c.cut.length]}.` : acting && c?.line && c.line.length < 2 ? 'Draw a line across.' : '', line = job ? job.say : heard || wait;
     say.hidden = !line && !painting; say.replaceChildren(...(painting ? INKS.map((k) => { const q = btn('', () => recolor(k), { className: 'swatch', 'aria-label': inkName(k), 'data-tip': inkName(k) }); q.style.setProperty('--c', theme()[k]); return q; }) : []), ...(line ? [job ? el('span', { className: 'dots', role: 'img', 'aria-label': line }, el('i'), el('i'), el('i')) : el('span', {}, line), ...(job ? [ibtn('close', 'Stop reading', () => { stopReading(); refresh(); })] : heard && offer ? [btn(...offer)] : [])] : []));
     buildKnobs(c);
   }
   if (c) for (const [k, q] of Object.entries(toggles)) q.setAttribute('aria-pressed', on(c, k));
   placeFrame(); strip.hidden = false; $('knobs').hidden = !$('knobs').children.length; if (big) { placeStrip(c); placeKnobs(c); } else { placeKnobs(c); placeStrip(c); }
+  if ($('solve').of !== c || $('solve').hidden === solving) fillSolve(c); placeSolve(c);
 }
 let beside = false; // the sliders stand next to the thing, not under it
 let others = [], kept = null; // kept: where the bar is, for as long as the same thing stays in the same place
@@ -799,7 +844,7 @@ function placeStrip(c) {
     const w = strip.offsetWidth, full = strip.offsetHeight, h = full - (second?.offsetHeight || 0), fc = c && face(c.id), b0 = big ? [cam[0], cam[1], cam[0] + W / S, cam[1] + H / S] : c ? core(fc) : bounds(page(), sel), [x0, y0] = scr(b0), [x1, y1] = scr(b0.slice(2)), extra = (c && !c.mini ? note(c) * S : 0) + (knobs.hidden || beside ? 0 : knobs.offsetHeight + 12);
     const mx = (x0 + x1 - w) / 2, my = (y0 + y1 - h) / 2, spots = big ? [[mx, lowest(mx, w) - h]] : [[mx, y1 + extra + 12], [mx, y0 - h - 14 - (c?.type === 'graph' ? 0 : 6)], [x1 + 14, my], [x0 - w - 14, my], [mx, H - h - 60], [mx, H - h - 10], [mx, 10], [W, my], [10, H - h - 60], [x0, y1 + extra + 12], [x1 - w, y1 + extra + 12]];
     if (!busy) { const p = page(), at = (r) => [...scr(r), ...scr(r.slice(2))]; others = big ? [] : [...p.cards.filter((q) => !sel.cards.has(q.id)).map((q) => at(core(q))), ...p.strokes.filter((q) => !sel.strokes.has(q) && !sel.cards.has(q.k) && !q.k).map((q) => at(inkBox(points(p, q), q.w)))]; }
-    const own = [x0 - 6, y0 - 6, x1 + 6, y1 + extra + 6], over = ([x, y], r) => Math.max(0, Math.min(x + w, r[2]) - Math.max(x, r[0])) * Math.max(0, Math.min(y + h, r[3]) - Math.max(y, r[1])), hard = [$('dial'), $('pagebar'), ...(beside && !knobs.hidden ? [knobs] : [])].map((q) => q.getBoundingClientRect()).map((q) => [q.left - 4, q.top - 4, q.right + 4, q.bottom + 4]);
+    const own = [x0 - 6, y0 - 6, x1 + 6, y1 + extra + 6], over = ([x, y], r) => Math.max(0, Math.min(x + w, r[2]) - Math.max(x, r[0])) * Math.max(0, Math.min(y + h, r[3]) - Math.max(y, r[1])), hard = [$('dial'), $('pagebar'), ...($('solve').hidden ? [] : [$('solve')]), ...(beside && !knobs.hidden ? [knobs] : [])].map((q) => q.getBoundingClientRect()).map((q) => [q.left - 4, q.top - 4, q.right + 4, q.bottom + 4]);
     let best = null, cost = Infinity, at = 0; const here = [[...sel.cards].join(), sel.strokes.size, big, W, H, ...own.map(Math.round), w, beside, $('dial').style.left, $('dial').style.top].join();
     if (kept?.here === here) best = kept.best; else spots.map(([x, y]) => [clamp(x, 8, Math.max(8, W - w - 8)), clamp(y, 8, Math.max(8, H - h - 8))]).forEach((q, i) => { const away = Math.hypot(Math.max(own[0] - q[0] - w, 0, q[0] - own[2]), Math.max(own[1] - q[1] - h, 0, q[1] - own[3])), v = i * 300 + away * 120 + (big ? 0 : over(q, own) * 1.4) + others.reduce((t, r) => t + over(q, r), 0) + hard.reduce((t, r) => t + over(q, r) * 9, 0); if (v < cost) { cost = v; best = q; at = i; } });
     if (kept?.here !== here) kept = { here, best, up: best[1] + h <= own[1] + 6 && at !== 0 };
@@ -814,6 +859,8 @@ const valueOf = (c, k) => (k === '@at' ? c.rev?.at ?? 0 : k[0] === '@' ? c.area?
 const withValue = (c, k, x) => { if (k === '@at') return { rev: { ...c.rev, at: x } }; if (k[0] === '@') { const A = { ...c.area, [k[1]]: x }; if (k !== '@n' && A.b <= A.a) { if (k === '@a') A.b = +(A.a + 0.1).toFixed(6); else A.a = +(A.b - 0.1).toFixed(6); } return { area: A }; } return { [field(c)]: { ...c[field(c)], [k]: x } }; };
 const graphKnobs = (c) => [...(c.rev && 'vh'.includes(c.rev.axis) ? [['@at', [c.rev.axis === 'v' ? 'x' : 'y', 2, -10, 10, 0.5]]] : []), ...(c.area ? [['@a', ['\\text{from}', 0, -10, 10, 0.1]], ['@b', ['\\text{to}', 4, -10, 10, 0.1]], ...(c.area.n ? [['@n', ['\\text{slices}', 6, 1, 60, 1]]] : [])] : [])];
 /** A written letter gives way once its line gets a number, and so do numbers that couldn't be true. */
+/** Gives one size or letter of a card a value, and lets everything that depends on it follow. */
+const setValue = (id, k, x) => { const c = card(id), v = +(+x).toFixed(6), next = { ...c[field(c)], [k]: v }; play = null; setCard(id, { ...withValue(c, k, v), ...untag(c, k), ...(c.type === 'solid' && (c.cut || c.out) && stretch(c, next)) }); if (c.shape === 'net') setCard(id, turnedFor(card(id))); if (c.end) { const n = card(id); setCard(id, far.again(n, termOf(n))); } else if (c.rev) fitSpin(id); else if (c.auto) { const n = card(id); setCard(id, { view: holdBoth(n.view, fitAll(solution(n).sols, n.w, n.h), n.w, n.h) }); } if (toolOf(c)?.follow) setCard(id, { dims: toolOf(c).follow(c.dims, card(id).dims, k) }); if (toolOf(c)?.fix) setCard(id, { dims: toolOf(c).fix(card(id), k) }); };
 const untag = (c, ...keys) => (c.tags ? { tags: Object.fromEntries(Object.entries(c.tags).filter(([k, v]) => !keys.includes(k) && !/^\d/.test(v))) } : {});
 // ---- sliders, just under the bottom corner of the graph or model
 function slider(id, k, [name, , lo, hi, st]) {
@@ -821,8 +868,8 @@ function slider(id, k, [name, , lo, hi, st]) {
   const r = el('input', { type: 'range', min: lo, max: hi, step: st, 'aria-label': said }), n = el('input', { type: 'text', inputMode: 'decimal', className: 'num', 'aria-label': `${said} value` });
   const solid = card(id).type !== 'graph', strict = card(id).type === 'tool' || k === '@n' || k === 'n' || k === 'at' || k === 'open' || DEG.includes(k) || (k === 'd' && solid);
   let base = null;
-  const put = (x) => { const c = card(id), v = +(+x).toFixed(6), next = { ...c[field(c)], [k]: v }; play = null; setCard(id, { ...withValue(c, k, v), ...untag(c, k), ...(c.type === 'solid' && (c.cut || c.out) && stretch(c, next)) }); if (c.shape === 'net') setCard(id, turnedFor(card(id))); if (c.end) { const n = card(id); setCard(id, far.again(n, termOf(n))); } else if (c.rev) fitSpin(id); else if (c.auto) { const n = card(id); setCard(id, { view: holdBoth(n.view, fitAll(solution(n).sols, n.w, n.h), n.w, n.h) }); } if (toolOf(c)?.fix) setCard(id, { dims: toolOf(c).fix(card(id), k) }); };
-  r.addEventListener('input', () => { base ||= doc; put(r.value); refresh(); });
+  const put = (x) => setValue(id, k, x);
+  r.addEventListener('input', () => { base ||= doc; const T = toolOf(card(id)); put(T?.catches ? T.catches(card(id), k, +r.value) : r.value); refresh(); });
   r.addEventListener('change', () => { const b = base; base = null; if (b) commit(b); });
   n.addEventListener('change', () => {
     let x = Number(n.value.replace('−', '-').replace('°', ''));
@@ -834,7 +881,7 @@ function slider(id, k, [name, , lo, hi, st]) {
   n.addEventListener('keydown', (e) => e.key === 'Enter' && n.blur());
   n.addEventListener('input', () => { n.typed = true; }); n.addEventListener('blur', () => { numPad(null); if (n.typed) { n.typed = false; n.dispatchEvent(new Event('change')); } }); penOpens(n, () => numPad(n));
   const keys = ibtn('keys', 'Keypad', () => numPad(n), { className: 'kb' }); keys.addEventListener('pointerdown', (e) => e.preventDefault()); // shows while the number is being typed
-  const label = el('span', { className: 'name' }); label.innerHTML = tex(name);
+  const label = el('span', { className: 'name' }); label.innerHTML = tex(name); { const q = card(id), c = q.type !== 'tool' && k[0] !== '@' && huesFor(q, theme())[q.type === 'solid' ? letterOf(q, k) : k]; if (c) { label.style.color = r.style.accentColor = c; if (q.type === 'solid') label.innerHTML = tex(letterOf(q, k)); } }
   rows[k] = { r, n, lo, hi, strict };
   return el('div', { className: 'slide' }, label, r, n, keys);
 }
@@ -866,7 +913,7 @@ function sideSlider(id, i) {
 }
 /** The sizes of a part that stands on its own. */
 function partRows(id) {
-  const now = (k) => measures(standard(card(id)))[k]; return Object.keys(now2(id)).filter((k) => acting || k === knob).map((k) => { const row = range(k, now(k), Math.min(0.5, now(k)), Math.max(10, Math.ceil(now(k) * 1.5)), 0.1, (v) => { const c = card(id), like = standard(c), q = growth(like, k, v), n = grown(like, q); setCard(id, { like: n.like, by: n.by, ...(c.cut && { cut: stretched(c.cut, q) }) }); }, () => now(k)); rows[k] = { sync: row.sync }; if (k === knob) row.el.classList.add('lit'); return row.el; });
+  const now = (k) => measures(standard(card(id)))[k]; return Object.keys(now2(id)).filter((k) => acting || k === knob).map((k) => { const row = range(k, now(k), Math.min(0.5, now(k)), Math.max(10, Math.ceil(now(k) * 1.5)), 0.1, (v) => { const c = card(id), like = standard(c), q = growth(like, k, v), n = grown(like, q); setCard(id, { like: n.like, by: n.by, ...untag(c, k), ...(c.cut && { cut: stretched(c.cut, q) }) }); }, () => now(k)); rows[k] = { sync: row.sync }; if (k === knob) row.el.classList.add('lit'); return row.el; });
 }
 const now2 = (id) => measures(standard(card(id)));
 const radiusOf = (q) => (q.round === 'arc' ? circleOf(q.pts)?.r : Math.hypot(...q.pts[0]));
@@ -903,7 +950,7 @@ function buildKnobs(c) {
 const lowest = (x, w, ...more) => { const H = app.clientHeight; return Math.min(H - 8, ...[$('dial'), $('pagebar'), ...more].map((q) => q.getBoundingClientRect()).filter((r) => r.top > H / 2 && x < r.right + 8 && x + w > r.left - 8).map((r) => r.top - 8)); };
 function placeKnobs(c) {
   const k = $('knobs'); if (k.hidden || !c) return;
-  for (const [q, s] of Object.entries(rows)) { if (s.sync) { s.sync(); continue; } const x = valueOf(c, q); if (!s.strict) { s.r.min = Math.min(s.lo, Math.floor(x)); s.r.max = Math.max(s.hi, Math.ceil(x)); } s.r.value = x; if (document.activeElement !== s.n || s.n.value === '') s.n.value = String(x).replace('-', '−') + (DEG.includes(q) && c.type !== 'graph' ? '°' : ''); }
+  for (const [q, s] of Object.entries(rows)) { if (s.sync) { s.sync(); continue; } const x = valueOf(c, q); if (!s.strict) { s.r.min = Math.min(s.lo, Math.floor(x)); s.r.max = Math.max(s.hi, Math.ceil(x)); } s.r.value = x; if (document.activeElement !== s.n || s.n.value === '') s.n.value = String(+x.toFixed(card(c.id).type === 'tool' ? 3 : 6)).replace('-', '−') + (DEG.includes(q) && c.type !== 'graph' ? '°' : ''); }
   const f = face(c.id), b = big ? null : core(f), W = app.clientWidth, H = app.clientHeight, [x, y] = big ? [16, lowest(16, k.offsetWidth, $('strip')) - k.offsetHeight] : scr([b[0], b[3] + note(c)]);
   beside = false;
   if (!big && y + 12 + k.offsetHeight > H - 8) { // no room below: stand next to the thing instead of on top of it
@@ -946,7 +993,15 @@ function pinchTo(q) {
   Object.assign(pinch, q);
 }
 const drop1 = () => { if (held) { const h = held; held = null; busy = false; h.go?.end?.(); if (h.go?.guide) clearLive(); plop = null; if (h.far) commit(h.before); } };
+/** Two quick taps in one empty place undo, and three redo, with any tool. Not with the shape pen, which waits for more of a drawing, and not on a shape with Select, where two taps open Interact. */
+let taps = null, tapWait = 0, tapFrom = null; const snap0 = () => ({ doc, undo: [...undo], redo: [...redo] });
+function tapped2(e, base) {
+  const now = performance.now(), [x, y] = [e.clientX, e.clientY], far = e.pointerType === 'touch' ? 26 : 13, again = taps && now - taps.t < 340 && Math.hypot(x - taps.x, y - taps.y) < far; clearTimeout(tapWait);
+  if (!again) { taps = { n: 1, t: now, x, y, base }; return; } taps = { ...taps, n: taps.n + 1, t: now }; const b = taps.base; doc = b.doc; undo = [...b.undo]; redo = [...b.redo]; noGuess(); fresh = []; clearLive(); refresh(true); autosave();
+  if (taps.n > 2) { taps = null; step(false); return; } tapWait = setTimeout(() => { taps = null; step(true); }, 300);
+}
 live.addEventListener('pointerdown', (e) => {
+  tapFrom = { x: e.clientX, y: e.clientY, t: performance.now(), base: snap0(), on: !!cardAt(shown().cards, spot(e)) };
   e.preventDefault(); closePops(); showFan(false); endWheel();
   if (document.activeElement?.blur) document.activeElement.blur();
   if (e.pointerType === 'pen') penSeen = performance.now();
@@ -963,7 +1018,7 @@ live.addEventListener('pointerdown', (e) => {
   if (prefs.tool === 'hand' || (e.pointerType === 'mouse' && e.button === 1)) { if (big) return; const c0 = cam, x = e.clientX, y = e.clientY; held = { id: e.pointerId, x, y, before: doc, hand: true, go: { move(m) { look2(c0[0] - (m.clientX - x) / S, c0[1] - (m.clientY - y) / S, S); } } }; return; }
   if (e.pointerType === 'mouse' && e.button) return;
   beams = []; clearTimeout(pause); noGuess(); quiet();
-  stroke = { id: e.pointerId, laser: laser && prefs.tool === 'pen', touch, size: Math.max(e.width, e.height), erase: prefs.tool !== 'select' && erasing(e), before: doc, pts: [] };
+  stroke = { id: e.pointerId, laser: laser && prefs.tool === 'pen', cut: knife && !laser && prefs.tool === 'pen' && !big, touch, size: Math.max(e.width, e.height), erase: prefs.tool !== 'select' && erasing(e), before: doc, pts: [] };
   if (stroke.erase) { select(nothing()); wipe(e); } else if (prefs.tool === 'select') { stroke = null; held = { id: e.pointerId, x: e.clientX, y: e.clientY, at: spot(e), e, before: doc, far: false, touch, size: Math.max(e.width, e.height) }; } else { addPoint(e); const g = live.getContext('2d'); clearLive(); onBoard(g, S * dpr); ready(g, stroke.laser ? LASER : theme()[prefs.color]); strokePath(g, stroke.pts, penW()); }
 });
 function wipe(e) {
@@ -989,6 +1044,7 @@ live.addEventListener('pointermove', (e) => {
   if (stroke.touch && Math.max(e.width, e.height) > PALM) { abandon(); return; }
   const all = e.getCoalescedEvents?.() || [], list = all.length ? all : [e];
   if (stroke.erase) { list.forEach(wipe); return; }
+  if (stroke.cut) { slashing(e); return; }
   if (stroke.straight) { const [x, y] = spot(e), a = stroke.pts[0]; stroke.pts = [a, [x, y, a[2]]]; const g = live.getContext('2d'); clearLive(); onBoard(g, S * dpr); ready(g, theme()[prefs.color]); strokePath(g, stroke.pts, penW()); return; }
   if (stroke.box) { const [a, b] = stroke.box, [x, y] = spot(e); stroke.pts = [[a, b, 1], [x, b, 1], [x, y, 1], [a, y, 1]]; loopLine(); return; }
   const n = stroke.pts.length; list.forEach(addPoint);
@@ -1001,7 +1057,7 @@ live.addEventListener('pointermove', (e) => {
 const LASER = '#ff2d2d'; let laser = false, beams = [], pause = 0;
 /** Holding still at the end of a nearly straight line makes it straight. It can then still be aimed. */
 function straighten() {
-  const s = stroke; if (!s || s.erase || s.loop || s.laser || s.straight) return; const p = s.pts, a = p[0], b = p[p.length - 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l * S < 50 || p.some((q) => Math.abs((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) / l > 0.08 * l)) return;
+  const s = stroke; if (!s || s.erase || s.loop || s.laser || s.cut || s.straight) return; const p = s.pts, a = p[0], b = p[p.length - 1], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l * S < 50 || p.some((q) => Math.abs((b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0])) / l > 0.08 * l)) return;
   s.straight = true; const w = p.reduce((t, q) => t + q[2], 0) / p.length; s.pts = [[a[0], a[1], w], [b[0], b[1], w]]; const g = live.getContext('2d'); clearLive(); onBoard(g, S * dpr); ready(g, theme()[prefs.color]); strokePath(g, s.pts, penW());
 }
 /** The laser pointer leaves a line that fades by itself. Nothing is kept. */
@@ -1019,13 +1075,16 @@ const finish = (e) => {
   if (e.type === 'pointercancel') { abandon(); return; }
   if (!s.erase && !s.straight && !s.box) addPoint(e);
   stroke = null; if (s.laser) { beams.push({ pts: s.pts, t: performance.now() }); fade(); return; }
+  if (s.cut) { slashed(s); return; }
   if (s.erase) { clearLive(); commit(s.before); return; }
   if (s.loop) { clearLive(); loopAt(s.pts); return; }
   const c = owner(shown().cards, s.pts); if (big && !c) { clearLive(); toast('Write on the graph or model itself while it is expanded.'); return; }
   setPage({ strokes: [...page().strokes, { c: prefs.color, w: penW() / (c?.grow || 1), p: s.pts.map((q) => [...fromPage(c, q), q[2]]), ...(c && { k: c.id }) }] });
   commit(s.before); clearLive(); drawn(page().strokes[page().strokes.length - 1]);
 };
-live.addEventListener('pointerup', finish); live.addEventListener('pointercancel', finish);
+live.addEventListener('pointerup', (e) => {
+  const f = tapFrom, one = f && fingers.size < 2 && !pinch && performance.now() - f.t < 260 && Math.hypot(e.clientX - f.x, e.clientY - f.y) < 6; finish(e); tapFrom = null; if (!one || big || acting || filling || laser || (prefs.tool === 'pen' && shaping) || ((prefs.tool === 'select' || (prefs.tool === 'pen' && knife)) && f.on)) { taps = null; return; } tapped2(e, f.base);
+}); live.addEventListener('pointercancel', finish);
 board.addEventListener('contextmenu', (e) => e.preventDefault());
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 let wheelBase = null, wheelTimer = 0;
@@ -1135,7 +1194,7 @@ function preview() {
     if (old?.type === 'tool') throw new MathError(old.tool === 'polar' ? 'Type a polar equation, such as r = 2cos(3θ).' : 'Type both parts, such as x = 3cos(t), y = 2sin(t).');
     const solid = !editing && readShape(s);
     if (solid) { $('draw').textContent = 'Build'; box.className = 'ok'; box.innerHTML = `${solid.pts ? nameOf(solid) : SHAPES[solid.shape].name}<small>${Object.entries(solid.dims).map(([k, v]) => tex(`${k} = ${v}`)).join(', ')}</small>`; return { solid }; }
-    const q = readAll(s); $('into').hidden = !!editing || !target(); box.className = 'ok'; box.innerHTML = `${q.eqs.map((z) => tex(z.tex)).join('<b>;</b>')}${q.params.length ? `<small>Sliders: ${q.params.join(', ')}</small>` : ''}`; return q;
+    const q = readAll(s); $('into').hidden = !!editing || !target(); box.className = 'ok'; box.innerHTML = `${q.eqs.map((z) => tex(paint(z.tex, huesOf(q.params, theme())))).join('<b>;</b>')}${q.params.length ? `<small>Sliders: ${q.params.map((k) => tex(paint(k, huesOf(q.params, theme())))).join(', ')}</small>` : ''}`; return q;
   } catch (e) {
     if (!(e instanceof MathError)) throw e;
     box.className = 'bad'; box.textContent = e.message; return null;
@@ -1189,7 +1248,7 @@ function addShape(shape, dims = defaults(shape), source = null) {
   const slice = shape === 'slice', c = { type: 'solid', shape, dims, rot: slice ? [-1.25, 0.22] : VIEWS[0], zoom: 1, w: slice ? 640 : 460, h: 400 };
   if (!source?.swap) { addCard(c, source?.box); return; }
   // a sketch gives way to its model, in the same place
-  const before = source.before || doc, id = newId(); setPage(swapIn(page(), source.list, { id, show: {}, ...fitTo(c, source.box) })); commit(before); if (source.still) return id; if (prefs.tool !== 'select') setTool('select'); select(pick1(id)); return id;
+  const before = source.before || doc, id = newId(); setPage(swapIn(page(), source.list, { id, ...solidModel(shape, dims, source.list.map((s) => points(page(), s)), source.box, !!source.free) })); commit(before); if (source.still) return id; if (prefs.tool !== 'select') setTool('select'); select(pick1(id)); return id;
 }
 $('eqform').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1217,7 +1276,7 @@ function keysFor(kind, boxes) {
   for (const q of boxes) { q.addEventListener('focus', () => { now = q; }); penOpens(q, () => { now = q; keys.hidden = false; }); }
   return [b, keys];
 }
-const KEYS = [['x', 'y', '=', '(', ')', '7', '8', '9', '÷:/'], ['x²:^2', 'xⁿ:^', '√:sqrt(', 'π', 'e', '4', '5', '6', '×:*'], ['sin:sin(', 'cos:cos(', 'tan:tan(', 'ln:ln(', 'log:log(', '1', '2', '3', '−:-'], ['csc:csc(', 'sec:sec(', 'cot:cot(', '|x|:|', 'a', '0', '.', '⌫:back', '+'], ['b', 'c', 'd', 'h', 'k', '◀:left', '▶:right', ',', 'Clear:clear'], ['r', 'θ', 't', 'n', ';']];
+const KEYS = [['x', 'y', '=', '(', ')', '7', '8', '9', '÷:/'], ['x²:^2', 'xⁿ:^', '√:sqrt(', 'π', 'e', '4', '5', '6', '×:*'], ['sin:sin(', 'cos:cos(', 'tan:tan(', 'ln:ln(', 'log:log(', '1', '2', '3', '−:-'], ['csc:csc(', 'sec:sec(', 'cot:cot(', '|x|:|', 'a', '0', '.', '⌫:back', '+'], ['b', 'c', 'd', 'h', 'k', '◀:left', '▶:right', ',', 'Clear:clear'], ['r', 'θ', 't', 'n', ';'], ['{', '|:|', '}', '∈', '∉', '<', '>', '≤', '≥', '∞', '∪', '∩', '[', ']', 'ε'], ['ℝ', 'ℚ', 'ℤ', '𝕎', 'ℕ', '∅', '⊂', '≠']];
 for (const k of KEYS.flat()) {
   const [label, code = label] = k.split(/:(.+)/), b = el('button', { type: 'button' }, label);
   if (code === 'back') b.setAttribute('aria-label', 'Backspace');
@@ -1257,7 +1316,12 @@ const dialTools = dock(dial, prefs.dial, { save: savePrefs, moved: () => { close
 function fillDial() { const list = [...TOOLS]; if (active(prefs).length) list.splice(6, 0, ['tools', 'teach', 'Teaching tools', () => pop('toollist', $('dial-tools'), listTools)]); dialTools.fill(list.map(([id, pic, name, fn]) => ibtn(pic, name, fn, { id: id === 'undo' || id === 'redo' ? id : `dial-${id}` }))); }
 const listTools = () => $('toollist').replaceChildren(el('div', { className: 'cols' }, ...topicsOn(prefs).map((t) => el('div', {}, el('small', {}, t.name), ...t.tools.map((k) => { const b = btn('', () => { closePops(); useTool(k); }); b.innerHTML = icon(TEACH[k].icon); b.append(TEACH[k].name); return b; })))));
 fillDial();
-fan.append(...INKS.map((k) => btn('', () => { laser = shaping = false; prefs.color = k; setTool('pen'); }, { id: `c-${k}`, className: 'swatch' })), ...[[3, 'Thin'], [5, 'Medium'], [10, 'Thick']].map(([w, n]) => { const b = btn('', () => { prefs.width = w; setTool('pen'); }, { id: `w-${w}`, className: 'wide', 'aria-label': `${n} line`, 'data-tip': n }); b.append(el('i')); b.style.setProperty('--w', `${w + 1}px`); return b; }), ibtn('laser', 'Laser pointer', () => { laser = !laser; shaping = false; setTool('pen'); }, { id: 'laser', className: 'wide' }), ibtn('shapen', 'Shape pen', () => { shaping = !shaping; laser = false; made = null; setTool('pen'); }, { id: 'shapen', className: 'wide' }));
+/** Pressing the hand and dragging moves the board at once, and the tool in use stays. A plain tap switches to it. */
+{ let pan = null; const isHand = (e) => e.target.closest?.('#dial-hand');
+  dial.addEventListener('pointerdown', (e) => { const b = isHand(e); if (!b || big || e.button) return; pan = { id: e.pointerId, x: e.clientX, y: e.clientY, cam, far: false }; try { b.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } });
+  dial.addEventListener('pointermove', (e) => { if (!pan || e.pointerId !== pan.id) return; const dx = e.clientX - pan.x, dy = e.clientY - pan.y; if (!pan.far && Math.hypot(dx, dy) < 7) return; pan.far = true; $('tip').hidden = true; look2(pan.cam[0] - dx / S, pan.cam[1] - dy / S, S); });
+  const stop = (e) => { if (!pan || e.pointerId !== pan.id) return; const far = pan.far; pan = null; if (far) { const no = (q) => { q.stopPropagation(); q.preventDefault(); }; dial.addEventListener('click', no, { capture: true, once: true }); setTimeout(() => dial.removeEventListener('click', no, true), 60); } }; dial.addEventListener('pointerup', stop); dial.addEventListener('pointercancel', stop); }
+fan.append(...INKS.map((k) => btn('', () => { laser = shaping = knife = false; prefs.color = k; setTool('pen'); }, { id: `c-${k}`, className: 'swatch' })), ...[[3, 'Thin'], [5, 'Medium'], [10, 'Thick']].map(([w, n]) => { const b = btn('', () => { prefs.width = w; setTool('pen'); }, { id: `w-${w}`, className: 'wide', 'aria-label': `${n} line`, 'data-tip': n }); b.append(el('i')); b.style.setProperty('--w', `${w + 1}px`); return b; }), ibtn('laser', 'Laser pointer', () => { laser = !laser; shaping = knife = false; setTool('pen'); }, { id: 'laser', className: 'wide' }), ibtn('shapen', 'Shape pen', () => { shaping = !shaping; laser = knife = false; made = null; setTool('pen'); }, { id: 'shapen', className: 'wide' }), ibtn('knife', 'Knife', () => { knife = !knife; laser = shaping = false; setTool('pen'); if (knife) toast('Draw a line across a solid or shape. Then tap it to separate the pieces.', 5000); }, { id: 'knife', className: 'wide' }));
 for (const b of fan.children) b.dataset.kind = 'pen';
 fan.append(...[['loop', 'loop', 'Loop'], ['box', 'box', 'Rectangle']].map(([k, pic, name]) => { const b = ibtn(pic, name, () => { prefs.pick = k; setTool('select'); showFan(false); }, { id: `pick-${k}`, className: 'wide' }); b.dataset.kind = 'select'; return b; }));
 fan.insertAdjacentHTML('afterbegin', '<svg viewBox="-84 -84 168 168" aria-hidden="true"><circle r="70" pathLength="360"/></svg>');
@@ -1286,7 +1350,7 @@ function setTool(t) { prefs.tool = t; savePrefs(); if (t !== 'select') select(bi
 function step(back) { endWheel(); if (stroke || held) return; const [a, b] = back ? [undo, redo] : [redo, undo], s = a.pop(); if (!s) return; b.push(s); doc = s[back ? 0 : 1]; if (editing && !card(editing)) closeEq(); hideUndo(); autosave(); refresh(true); if (!$('pages').hidden) thumbs(); }
 
 // ---- pages
-function leave() { arrow = plop = reading = null; marks = []; endWheel(); closeEq(); noGuess(); fresh = []; made = null; sel = nothing(); big = null; mode = 'move'; acting = false; filling = null; stopReading(); }
+function leave() { arrow = plop = reading = null; marks = []; endWheel(); closeEq(); noGuess(); fresh = []; made = null; sel = nothing(); big = null; mode = 'move'; acting = solving = false; filling = null; pulling = false; stopReading(); }
 function go(i) { if (stroke) return; leave(); doc = { ...doc, cur: clamp(i, 0, doc.pages.length - 1) }; autosave(); refresh(true); home(); }
 function newPage() { if (stroke) return; leave(); change(() => { const at = doc.cur + 1; doc = { ...doc, cur: at, pages: [...doc.pages.slice(0, at), emptyPage(), ...doc.pages.slice(at)] }; }); home(); }
 function clearPage() { leave(); change(() => setPage(emptyPage())); toast('Page cleared.', 7000, true); home(); }
@@ -1360,8 +1424,8 @@ function look() {
   document.documentElement.dataset.theme = prefs.dark ? 'dark' : 'light'; board.dataset.tool = prefs.tool;
   for (const k of ['select', 'pen', 'erase', 'hand']) $(`dial-${k}`).setAttribute('aria-pressed', prefs.tool === k);
   $('dial-pen').style.setProperty('--c', theme()[prefs.color]);
-  for (const k of INKS) { const b = $(`c-${k}`); b.setAttribute('aria-pressed', prefs.color === k && !laser && !shaping); b.setAttribute('aria-label', `${inkName(k)} pen`); b.dataset.tip = inkName(k); b.style.setProperty('--c', theme()[k]); }
-  $('laser').setAttribute('aria-pressed', laser); $('shapen').setAttribute('aria-pressed', shaping); for (const k of ['loop', 'box']) $(`pick-${k}`).setAttribute('aria-pressed', (prefs.pick === 'box') === (k === 'box')); if ($('m-paper')) $('m-paper').textContent = `Paper: ${{ grid: 'grid', lines: 'lines' }[doc.paper] || 'plain'}`;
+  for (const k of INKS) { const b = $(`c-${k}`); b.setAttribute('aria-pressed', prefs.color === k && !laser && !shaping && !knife); b.setAttribute('aria-label', `${inkName(k)} pen`); b.dataset.tip = inkName(k); b.style.setProperty('--c', theme()[k]); }
+  $('laser').setAttribute('aria-pressed', laser); $('shapen').setAttribute('aria-pressed', shaping); $('knife').setAttribute('aria-pressed', knife); for (const k of ['loop', 'box']) $(`pick-${k}`).setAttribute('aria-pressed', (prefs.pick === 'box') === (k === 'box')); if ($('m-paper')) $('m-paper').textContent = `Paper: ${{ grid: 'grid', lines: 'lines' }[doc.paper] || 'plain'}`;
   for (const w of [3, 5, 10]) $(`w-${w}`).setAttribute('aria-pressed', prefs.width === w);
   $('m-dark').textContent = prefs.dark ? 'White board' : 'Dark board'; $('m-names').textContent = prefs.names ? 'Hide names' : 'Show names'; app.classList.toggle('names', !!prefs.names); stripKey = '';
   refresh();
@@ -1445,8 +1509,8 @@ addEventListener('afterprint', () => { document.body.classList.remove('printing'
 // ---- first screen, help, keys
 const tries = ['y = (x^2 - 1)/(x - 2)', 'y = a sin(b x) + d', 'x^2/25 + y^2/9 = 1'];
 $('hello').append(el('p', {}, 'Pick up a pen and write, or try an example.'), el('div', {}, ...tries.map((t) => { const b = btn('', () => { openEq(t); $('eqform').requestSubmit(); }); b.innerHTML = tex(readAll(t).eqs[0].tex); return b; }), btn('cuboid(3, 4, 5)', () => addShape('box', { l: 3, w: 4, h: 5 })), btn('Sliced cone', () => addShape('slice'))));
-const rowsHelp = [['x^2, x^(1/3)', 'Powers and roots'], ['(x+1)/(x-2)', 'Fractions. Put parentheses around the top and the bottom.'], ['sqrt(x), cbrt(x), |x|', 'Square root, cube root, absolute value'], ['sin(x), sin^2(x), arcsin(x)', 'Trig in radians. For the inverse, type arcsin or sin^-1.'], ['e^x, ln(x), log(x), log_2(x)', 'Exponentials and logarithms. log means base 10.'], ['y = a(x-h)^2 + k', 'Other letters become sliders.'], ['cuboid(3,4,5), cube(3)', 'Length, width, height. A cube needs one side.'], ['prism(6,2,4), pyramid(4,3,5)', 'Number of sides, side length, height'], ['cylinder(2,4), cone(2,4), sphere(2)', 'Radius, then height'], ['triangle(3,4,5), rectangle(3,4), polygon(6,2), circle(2)', 'Flat shapes to spin, fold or pull up'], ['y = x^2 - 3; y = A sin(x) + B', 'Several graphs on one set of axes'], ['r = 1 + 2cos(θ)', 'A polar curve. Type theta or use the θ key.'], ['x = 3cos(t), y = 2sin(t)', 'A parametric curve']];
-$('help').append(el('h2', {}, 'Help'), el('ul', {}, ...['Select: tap something, or draw a loop around it. Its tools appear below it. Tap Select again to drag a rectangle instead of a loop.', 'Drag anything to move it, and drag a corner dot to resize it. To slide a graph\'s axes, pick Pan in its tools first.', 'Interact, on a solid or flat shape, is for turning and changing it: slice, fill, spin, fold, sizes, pull up and its sliders. Drag it to turn it, and drag beside it to move the board. Done goes back to moving it.', 'Scroll with two fingers or the wheel to move around the board, and pinch to zoom. The hand tool does it with one finger. Show everything brings it all back.', 'Expand fills the screen with one graph or solid. Minimize turns it into a small icon. Tap the icon to bring it back.', 'Tap the letter or number on a side, a radius or a height to get its slider.', 'Draw a shape or solid and rest the pen for a moment. A button with its name turns it into a clean one. To keep the drawing, just carry on.', 'Pen, then Shape pen: everything you draw becomes a clean shape by itself.', 'Shape cleans up a sketch of a flat shape or a solid. For a flat shape, Spin, Fold or Pull up then makes it a solid. A line drawn across it becomes the fold line.', 'Drop a flat shape on a graph and it lies down on the grid. Then spin it around an axis or another line. Axes, in the shapes list, is an empty graph for this.', '3D axes, in a solid\'s extra tools, puts it at real coordinates.', 'Slice: tap three points on a solid, or draw a line across a flat shape. Drag a point to change the cut. After Done, drag the cut out of the solid to see it flat.', 'Cut in half makes an exact half. Press it again for another way. Split then makes two separate pieces.', 'Fill a part: tap it. Fill a face: tap its corners, or its middle. After Done, drag it out as its own piece. An arrow shows where it came from.', 'Unfold, behind Interact, opens a solid into its net. Press it again to fold it up.', 'A piece with an arrow follows what it came from. Tap the arrow, then Unlink, to change the piece by itself.', 'Drag two solids together where their faces match, or two flat shapes where their sides match, and they snap. Pull a piece off takes them apart.', 'Hold one graph over another for a moment, then let go, to put both on one set of axes. Separate the graphs undoes it.', 'Shape also makes a single line straight. So does holding still at the end of a line while drawing it.', 'Pen, then Laser pointer, draws lines that fade by themselves.', 'Cover, in a selection\'s extra tools, hides it until you tap it.', 'Check the steps, on typed lines of algebra, says which line doesn\'t follow from the one above.', 'More, then My boards, keeps several boards with names.', 'The trash button deletes this page. Tap the page number to see and delete the others.', 'Tap Pen again for colors, thickness and the shape pen.', 'Drag the center of the dial to move it. At an edge it becomes a bar.', 'More, then Show names, labels every icon. Holding or hovering over one also shows its name.', 'The − and + buttons in the corner zoom the board. While Pan, Rotate or Expand is on, they zoom inside the graph or solid.', 'More, then Settings, has teaching tools for each topic. They all start off.'].map((s) => el('li', {}, s))), el('h2', {}, 'How to type math'), el('p', {}, 'The line under the box shows how the app read your typing. As on a calculator, 1/2x means one half times x.'), el('table', {}, ...rowsHelp.map(([a, b]) => el('tr', {}, el('td', {}, el('code', {}, a)), el('td', {}, b)))), el('div', { className: 'row end' }, btn('Close', () => $('help').close(), { className: 'main' })));
+const rowsHelp = [['x^2, x^(1/3)', 'Powers and roots'], ['(x+1)/(x-2)', 'Fractions. Put parentheses around the top and the bottom.'], ['sqrt(x), cbrt(x), |x|', 'Square root, cube root, absolute value'], ['sin(x), sin^2(x), arcsin(x)', 'Trig in radians. For the inverse, type arcsin or sin^-1.'], ['e^x, ln(x), log(x), log_2(x)', 'Exponentials and logarithms. log means base 10.'], ['y = a(x-h)^2 + k', 'Other letters become sliders.'], ['cuboid(3,4,5), cube(3)', 'Length, width, height. A cube needs one side.'], ['prism(6,2,4), pyramid(4,3,5)', 'Number of sides, side length, height'], ['cylinder(2,4), cone(2,4), sphere(2)', 'Radius, then height'], ['triangle(3,4,5), rectangle(3,4), polygon(6,2), circle(2)', 'Flat shapes to spin, fold or pull up'], ['y = x^2 - 3; y = A sin(x) + B', 'Several graphs on one set of axes'], ['y = x^2, x > 0', 'A graph that is only drawn where the condition is true'], ['{x | x > 2}, [0, 5), x < 3', 'A set on a number line. Type in for ∈, inf for ∞ and union for ∪.'], ['{x in Z | x > 2}', 'Number sets: R real, Q rational, Z integers, W whole numbers from 0, N natural numbers from 1'], ['r = 1 + 2cos(θ)', 'A polar curve. Type theta or use the θ key.'], ['x = 3cos(t), y = 2sin(t)', 'A parametric curve']];
+$('help').append(el('h2', {}, 'Help'), el('ul', {}, ...['Select: tap something, or draw a loop around it. Its tools appear below it. Tap Select again to drag a rectangle instead of a loop.', 'Drag anything to move it, and drag a corner dot to resize it. To slide a graph\'s axes, pick Pan in its tools first.', 'Interact, on a solid or flat shape, is for turning and changing it: slice, fill, spin, fold, sizes, pull up and its sliders. Drag it to turn it, and drag beside it to move the board. Done goes back to moving it.', 'Scroll with two fingers or the wheel to move around the board, and pinch to zoom. The hand tool does it with one finger, or press the hand and drag to move the board without leaving your tool. Show everything brings it all back.', 'Expand fills the screen with one graph or solid. Minimize turns it into a small icon. Tap the icon to bring it back.', 'Tap the letter or number on a side, a radius or a height to get its slider.', 'Draw a shape or solid and rest the pen for a moment. A button with its name turns it into a clean one. To keep the drawing, just carry on.', 'Pen, then Shape pen: everything you draw becomes a clean shape by itself.', 'Shape cleans up a sketch of a flat shape or a solid. For a flat shape, Spin, Fold or Pull up then makes it a solid. A line drawn across it becomes the fold line.', 'Drop a flat shape on a graph and it lies down on the grid. Then spin it around an axis or another line. Axes, in the shapes list, is an empty graph for this.', '3D axes, in a solid\'s extra tools, puts it at real coordinates.', 'Tap a solid or shape twice to open Interact.', 'Tap an empty place twice to undo, and three times to redo. This works with every tool except the shape pen.', 'Pen, then Knife: draw a line across a solid or shape to cut it straight in, the way you see it. It catches on level, upright and halfway cuts. Then tap it to separate the pieces.', 'Slice: tap three points on a solid, or draw a line across a flat shape. Drag a point to change the cut. After Done, press Drag a piece out, then drag the cut out of the solid to see it flat. That button stays on until you press it again.', 'Cut in half makes an exact half. Press it again for another way. Split then makes two separate pieces.', 'Fill a part: tap it. Fill a face: tap its corners, or its middle. After Done, press Drag a piece out, then drag it. An arrow shows where it came from.', 'Unfold, behind Interact, opens a solid into its net. Press it again to fold it up.', 'A piece with an arrow follows what it came from. Tap the arrow, then Unlink, to change the piece by itself.', 'Solve lists what can be found about a solid or shape. Tap a name to see its value, and tap it again to hide it. Sizes without a number stay letters.', 'Drag two solids together where their faces match, or two flat shapes where their sides match, and they snap. When they make a shape with a name, such as two halves of a sphere, they become that shape. Otherwise, Pull a piece off takes them apart.', 'Hold one graph over another for a moment, then let go, to put both on one set of axes. Separate the graphs undoes it.', 'Shape also makes a single line straight. So does holding still at the end of a line while drawing it.', 'Pen, then Laser pointer, draws lines that fade by themselves.', 'Cover, in a selection\'s extra tools, hides it until you tap it.', 'Check the steps, on typed lines of algebra, says which line doesn\'t follow from the one above.', 'More, then My boards, keeps several boards with names.', 'The trash button deletes this page. Tap the page number to see and delete the others.', 'Tap Pen again for colors, thickness and the shape pen.', 'Drag the center of the dial to move it. At an edge it becomes a bar.', 'More, then Show names, labels every icon. Holding or hovering over one also shows its name.', 'The − and + buttons in the corner zoom the board. While Pan, Rotate or Expand is on, they zoom inside the graph or solid.', 'More, then Settings, has teaching tools for each topic. They all start off.'].map((s) => el('li', {}, s))), el('h2', {}, 'How to type math'), el('p', {}, 'The line under the box shows how the app read your typing. As on a calculator, 1/2x means one half times x.'), el('table', {}, ...rowsHelp.map(([a, b]) => el('tr', {}, el('td', {}, el('code', {}, a)), el('td', {}, b)))), el('div', { className: 'row end' }, btn('Close', () => $('help').close(), { className: 'main' })));
 addEventListener('keydown', (e) => {
   if (e.target.matches('input,textarea')) { if (e.key === 'Escape' && e.target === eq) closeEq(); return; }
   if ($('win').open || $('help').open) return;

@@ -128,3 +128,13 @@ test('what is on a graph survives saving, and writing never hides under a spinni
   assert.deepEqual(a.area, g.area); assert.deepEqual(a.rev, g.rev); assert.equal(a.auto, true); assert.equal(b.eq, ''); assert.deepEqual(b.flat, axes.flat); assert.equal(c.kind, 'hyperbola'); assert.deepEqual(c.dims, { a: 2, c: 3 }); assert.equal(u.tool, 'unit'); assert.equal(toolOf(a).name, 'Spin');
   assert.equal(owner([a], [[300, 300]]), undefined); assert.ok(owner([{ ...a, rev: undefined }], [[300, 300]]));
 });
+
+test('the ambiguous case: every case can be made exactly, whatever A and b are', () => {
+  const count = { under: 0, right: 1, between: 2, same: 1, more: 1 }; for (let angle = 10; angle <= 150; angle += 7) for (const b of [2, 3.7, 5, 8]) {
+    const c = { dims: { angle, b, a: 3.5 } }, l = ssa.cases(c); assert.equal(Object.keys(l).length, angle >= 90 ? 3 : 5); for (const [k, [, name, a]] of Object.entries(l)) { const D = { angle, b, a }; if (a === ssa.DIMS.a[2]) continue; assert.equal(ssa.caseOf({ dims: D }), k, JSON.stringify(D)); assert.doesNotMatch(name, /triangle/); assert.equal(ssa.solve(D).hits.length, angle >= 90 ? (k === 'more' ? 1 : 0) : count[k], JSON.stringify([k, D])); }
+  }
+});
+test('the ambiguous case: sliders catch on what matters, and a case stays true', () => {
+  const c = { dims: { angle: 40, b: 6, a: 3.5 } }, h = 6 * Math.sin((40 * Math.PI) / 180); assert.equal(ssa.catches(c, 'a', 3.7), h); assert.equal(ssa.catches(c, 'a', 6.1), 6); assert.equal(ssa.catches(c, 'a', 5), 5); assert.equal(ssa.catches(c, 'angle', 31), 30); assert.equal(ssa.catches(c, 'angle', 37), 37);
+  const saved = +h.toFixed(6), next = ssa.follow({ angle: 40, b: 6, a: saved }, { angle: 50, b: 6, a: saved }, 'angle'); assert.equal(ssa.caseOf({ dims: next }), 'right'); assert.match(ssa.conclusion(next)[0], /a = h/); assert.equal(ssa.follow({ angle: 40, b: 6, a: 6 }, { angle: 40, b: 5, a: 6 }, 'b').a, 5); assert.equal(ssa.follow({ angle: 40, b: 6, a: 5 }, { angle: 40, b: 5, a: 5 }, 'b').a, 5);
+});

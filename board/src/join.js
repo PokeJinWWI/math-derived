@@ -2,10 +2,11 @@
 // A joined card is { shape: 'joined', plane, parts: [{ own, m, at }] }. own is the piece as it was, m turns it (three rows) and at moves it.
 // Which faces or sides touch is always worked out from the pieces, so it is never saved.
 import { standard, flat } from './forms.js';
-import { bodyForm, neat } from './slice.js';
+import { bodyForm, neat, rootOf, volume } from './slice.js';
 import { basis, eye } from './solids.js';
 import { bends, edges, heart, circleOf } from './plate.js';
-import { signed } from './shape.js';
+import { signed, convexHull } from './shape.js';
+import { unmeasured } from './solve.js';
 const HEAD = 58; // as in doc.js, which needs this file
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], sub = (a, b) => a.map((v, i) => v - b[i]), plus = (a, b) => a.map((v, i) => v + b[i]), neg = (a) => a.map((v) => -v), cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], len = (a) => Math.hypot(...a), unit = (a) => { const l = len(a) || 1; return a.map((v) => v / l); };
 export const SAME = [1, 0, 0, 0, 1, 0, 0, 0, 1];
@@ -105,3 +106,48 @@ export function takeOff(c, i) {
   return sets.map((l) => { const at = (p) => { const [x, y] = P(p); return [c.x + x, c.y + HEAD + y]; }; if (l.length === 1) { const q = c.parts[l[0]]; return place(q.own, at(q.at), k, mul(V, q.m)); } const { parts, by } = middle(l.map((j) => c.parts[j])); return place({ shape: 'joined', ...(c.plane && { plane: true }), parts }, at(by), k, V); });
 }
 export { center };
+
+// ---- pieces that make an ordinary shape again
+/**
+ * What the pieces of a joined card are together, when that has a name of its own: { shape, dims or pts, at, m }, or null.
+ * at: its middle in the joined card. m: three rows, the directions of the new shape in the joined card.
+ */
+export function whole(c) {
+  const near = (a, b, t = 2e-3) => Math.abs(a - b) <= t * Math.max(Math.abs(a), Math.abs(b), 1e-9), r = (v) => +v.toFixed(4) || v;
+  if (c.plane) {
+    const all2 = c.parts.map(({ own: q, m, at }) => ({ round: q.round, p: q.pts.map((p) => plus(turn(m, [...p, 0]), at).slice(0, 2)) })), P = convexHull(all2.flatMap((q) => q.p)), sum = all2.reduce((s, q) => s + Math.abs(signed(q.p)), 0); if (!near(Math.abs(signed(P)), sum, 1e-3)) return null;
+    const { circle, straight } = outlineOf(P), from = circle ? circle.c : null; if (circle) { const R = circle.r; return { shape: 'flat', round: true, pts: Array.from({ length: 96 }, (_, i) => [R * Math.cos((i * Math.PI) / 48), R * Math.sin((i * Math.PI) / 48)]), at: [...from, 0], m: SAME }; }
+    if (!straight || all2.some((q) => q.round) || straight.length > 8) return null; const mid = [0, 1].map((k) => (Math.min(...straight.map((q) => q[k])) + Math.max(...straight.map((q) => q[k]))) / 2); return { shape: 'flat', round: false, pts: straight.map((q) => [q[0] - mid[0], q[1] - mid[1]]), at: [...mid, 0], m: SAME };
+  }
+  const L = c.parts.map(({ own: q, m, at }) => { const like = standard(q), f = bodyForm(like), { root, off } = rootOf(like); return { v: Math.abs(volume(f.faces)), root, heart: plus(turn(m, neg(off)), at), axis: turn(m, [0, 0, 1]), faces: f.faces.map((z) => ({ face: z.face, n: turn(m, z.n), p: z.p.map((p) => plus(turn(m, p), at)) })) }; }), sum = L.reduce((s, q) => s + q.v, 0), P = L.flatMap((q) => q.faces.flatMap((f) => f.p)), one = L[0];
+  if (L.every((q) => q.root.shape === 'sphere')) { const R = one.root.dims.r; return L.every((q) => near(q.root.dims.r, R) && len(sub(q.heart, one.heart)) < 2e-3 * R) && near(sum, Math.abs(volume(bodyForm({ shape: 'sphere', dims: { r: R } }).faces))) ? { shape: 'sphere', dims: { r: r(R) }, at: one.heart, m: SAME } : null; }
+  const along = (n) => { const d = P.map((p) => dot(p, n)); return [Math.min(...d), Math.max(...d)]; };
+  if (L.every((q) => q.root.shape === 'cylinder' || q.root.shape === 'cone')) {
+    const n = one.axis, far = (p) => { const d = sub(p, one.heart), t = dot(d, n); return len(d.map((v, i) => v - t * n[i])); }; if (!L.every((q) => Math.abs(dot(q.axis, n)) > 0.99999 && far(q.heart) < 2e-3 * q.root.dims.r)) return null;
+    const [lo, hi] = along(n), H = hi - lo, R = Math.max(...P.map(far)), ring = 48 * Math.sin(Math.PI / 48) * R * R, base = dot(one.heart, n), mid = one.heart.map((v, i) => v + n[i] * ((lo + hi) / 2 - base)), [e, f] = square(n);
+    if (near(sum, ring * H)) return { shape: 'cylinder', dims: { r: r(R), h: r(H) }, at: mid, m: [...e, ...f, ...n] };
+    if (near(sum, (ring * H) / 3) && L.every((q) => q.root.shape === 'cone')) { const up = P.some((p) => hi - dot(p, n) < 1e-4 * H && far(p) > 0.5 * R) ? neg(n) : n, [a, b] = square(up); return { shape: 'cone', dims: { r: r(R), h: r(H) }, at: mid, m: [...a, ...b, ...up] }; } return null;
+  }
+  if (L.some((q) => ['sphere', 'cylinder', 'cone'].includes(q.root.shape))) return null;
+  const ways = []; for (const f of L.flatMap((q) => q.faces)) if (!ways.some((n) => Math.abs(dot(n, f.n)) > 0.99999)) ways.push(f.n);
+  for (const x of ways) for (const y of ways) { if (Math.abs(dot(x, y)) > 1e-5) continue; const z = cross(x, y), B = [x, y, z].map(along); if (!near(sum, B.reduce((s, [a, b]) => s * (b - a), 1), 1e-5)) continue; // a cuboid: it fills its box
+    const D = B.map(([a, b]) => b - a), at = [0, 1, 2].map((i) => x[i] * (B[0][0] + B[0][1]) / 2 + y[i] * (B[1][0] + B[1][1]) / 2 + z[i] * (B[2][0] + B[2][1]) / 2), up = [x, y, z].map((v) => Math.abs(dot(v, one.axis))), h = up.indexOf(Math.max(...up)), ax = [[x, y, z][(h + 1) % 3], [x, y, z][(h + 2) % 3], [x, y, z][h]], d = [D[(h + 1) % 3], D[(h + 2) % 3], D[h]]; return near(D[0], D[1], 1e-4) && near(D[1], D[2], 1e-4) ? { shape: 'cube', dims: { s: r(D[0]) }, at, m: ax.flat() } : { shape: 'box', dims: { l: r(d[0]), w: r(d[1]), h: r(d[2]) }, at, m: ax.flat() }; }
+  for (const n0 of ways) for (const n of [n0, neg(n0)]) { // the same base all the way up, or a tip
+    const [lo, hi] = along(n), H = hi - lo, [e, f] = square(n), lay = (p) => [dot(p, e), dot(p, f)], { straight: S } = outlineOf(convexHull(P.filter((p) => dot(p, n) - lo < 1e-5 * H).map(lay))); if (!S || S.length > 8 || S.length < 3) continue; const A = Math.abs(signed(S)), N = S.length, mid = [0, 1].map((k) => S.reduce((s, q) => s + q[k], 0) / N), side = Math.hypot(S[0][0] - S[1][0], S[0][1] - S[1][1]), wide = Math.hypot(S[0][0] - mid[0], S[0][1] - mid[1]), even = S.every((q, i) => near(Math.hypot(q[0] - mid[0], q[1] - mid[1]), wide, 1e-4) && near(Math.hypot(q[0] - S[(i + 1) % N][0], q[1] - S[(i + 1) % N][1]), side, 1e-4));
+    const R3 = (p, h) => [0, 1, 2].map((i) => e[i] * p[0] + f[i] * p[1] + n[i] * h), start = N === 4 ? Math.PI / 4 : -Math.PI / 2 + (N % 2 ? Math.PI : Math.PI / N), t = Math.atan2(S[0][1] - mid[1], S[0][0] - mid[0]) - start, c1 = Math.cos(t), s1 = Math.sin(t), a = e.map((v, i) => v * c1 + f[i] * s1), b = f.map((v, i) => v * c1 - e[i] * s1);
+    if (near(sum, A * H, 1e-5)) { if (even) return { shape: 'prism', dims: { n: N, s: r(side), h: r(H) }, at: R3(mid, (lo + hi) / 2), m: [...a, ...b, ...n] }; const box = [0, 1].map((k) => (Math.min(...S.map((q) => q[k])) + Math.max(...S.map((q) => q[k]))) / 2); return { shape: 'pull', dims: { h: r(H) }, round: false, scaled: true, pts: S.map((q) => [q[0] - box[0], q[1] - box[1]]), at: R3(box, (lo + hi) / 2), m: [...e, ...f, ...n] }; }
+    const tips = P.filter((p) => hi - dot(p, n) < 1e-5 * H); if (even && near(sum, (A * H) / 3, 1e-5) && tips.every((p) => Math.hypot(lay(p)[0] - mid[0], lay(p)[1] - mid[1]) < 1e-3 * wide)) return { shape: 'pyramid', dims: { n: N, s: r(side), h: r(H) }, at: R3(mid, (lo + hi) / 2), m: [...a, ...b, ...n] };
+  }
+  return null;
+}
+/** The corners of an outline, or the circle it is. */
+function outlineOf(P) {
+  const size = Math.max(...P.map((q) => Math.hypot(q[0] - P[0][0], q[1] - P[0][1])), 1e-9), o = P.length > 24 ? circleOf(P) : null; if (o && Math.abs(signed(P)) > 0.985 * Math.PI * o.r ** 2) return { circle: o };
+  const l = P.filter((q, i) => { const a = P[(i + P.length - 1) % P.length], b = P[(i + 1) % P.length]; return Math.hypot(q[0] - a[0], q[1] - a[1]) > 1e-5 * size && Math.abs((q[0] - a[0]) * (b[1] - q[1]) - (q[1] - a[1]) * (b[0] - q[0])) > 1e-5 * size * size; }); return { straight: l };
+}
+/** The joined card as that shape, in the same place, or the card itself. */
+export function merged(c) {
+  if (c?.shape !== 'joined') return c; let q = null; try { q = whole(c); } catch { /* it stays joined */ } if (!q) return c; const { k, P } = eye(c, c.w, c.h), V = view(c), { at, m, ...own2 } = q, [x, y] = P(at), flatOne = q.shape === 'flat';
+  Object.assign(own2, flatOne ? {} : unmeasured(q, c.parts.map((z) => z.own)));
+  const units = c.parts.every((z) => z.own.shape !== 'flat' || z.own.scaled), n = place({ ...own2, ...(flatOne && units && { scaled: true }), ...((flatOne || q.shape === 'pull') && { show: {} }) }, [c.x + x, c.y + HEAD + y], k, [0, 1, 2].flatMap((i) => [0, 1, 2].map((j) => dot(V.slice(3 * i, 3 * i + 3), m.slice(3 * j, 3 * j + 3))))); return { ...n, id: c.id };
+}

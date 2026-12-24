@@ -7,6 +7,8 @@ import * as conic from './conics.js';
 import * as polar from './polar.js';
 import * as graphs from './graphs.js';
 import * as flat from './shapes2d.js';
+import { line, readLine } from './numberLine.js';
+import { readCurve as curve } from './polar.js';
 
 const own = (m, more) => ({ at: (c) => c.t, move: (c, t) => ({ t }), stops: () => [], dims: () => ({}), start: m.start, draw: m.draw, tip: m.tip, swing: m.swing, ...more });
 /**
@@ -15,17 +17,17 @@ const own = (m, more) => ({ at: (c) => c.t, move: (c, t) => ({ t }), stops: () =
  */
 export const TOOLS = {
   end: { name: 'End behavior', icon: 'ends', graph: true, time: 5, slide: 'zoom out', at: (c) => c.end.t, move: end.move, stops: () => [], dims: () => ({}) },
-  ssa: { name: 'Ambiguous triangle', icon: 'swing', time: 5, slide: 'swing', ...own(ssa, { stops: ssa.landings, dims: () => ssa.DIMS }), toggles: { dims: ['dims', 'Measurements', true] } },
+  ssa: { name: 'Ambiguous triangle', icon: 'swing', time: 5, slide: 'swing', ...own(ssa, { stops: ssa.landings, dims: () => ssa.DIMS, cases: ssa.cases, caseOf: ssa.caseOf, catches: ssa.catches, follow: ssa.follow }), toggles: { dims: ['dims', 'Measurements', true] } },
   unit: { name: 'Unit circle', icon: 'unit', time: 10, slide: 'angle', ...own(unit), toggles: { sin: ['sine', 'Sine', true], cos: ['cosine', 'Cosine', false] } },
   conic: { name: 'Building conics', icon: 'conic', time: 8, slide: 'point', ...own(conic, { dims: conic.dims, fix: conic.fix }), kinds: conic.KINDS },
   region: { name: 'Spin a region', icon: 'region', graph: true },
-  ...Object.fromEntries([...Object.values(polar), ...Object.values(graphs), ...Object.values(flat)].filter((t) => t?.id).map((t) => [t.id, t])),
+  ...Object.fromEntries([...Object.values(polar), ...Object.values(graphs), ...Object.values(flat), line].filter((t) => t?.id).map((t) => [t.id, t])),
 };
 /** Spinning on a graph. It isn't in any list: its buttons are in the bar of a graph that has something to spin. */
 export const SPIN = { name: 'Spin', icon: 'spin', time: 4.5, slide: 'spin', quiet: true, at: (c) => c.rev.t, move: (c, t) => ({ rev: { ...c.rev, t } }), stops: () => [], dims: () => ({}) };
 export const COURSES = {
   precalc: { name: 'Precalculus', topics: {
-    functions: { name: 'Functions', tools: ['transform', 'inverse'] },
+    functions: { name: 'Functions', tools: ['transform', 'inverse', 'numline'] },
     poly: { name: 'Polynomial and rational', tools: ['end', 'zeros', 'rational'] },
     exponential: { name: 'Exponential and log', tools: ['compound', 'loginv'] },
     trig: { name: 'Trigonometry', tools: ['unit', 'waves'] },
@@ -53,4 +55,5 @@ export function cleanTool(c, num) {
   out.dims = Object.fromEntries(Object.entries(dims).map(([k, [, d, lo, hi]]) => [k, num(c.dims?.[k], lo, hi, d)])); if ('n' in out.dims) out.dims.n = Math.round(out.dims.n); out.t = num(c.t, 0, 1, 0);
   if (T.fix) out.dims = T.fix(out, Object.keys(out.dims)[0]); return out;
 }
-export { readCurve } from './polar.js';
+/** A typed line that becomes a tool: a polar or parametric curve, or a set on a number line. */
+export const readCurve = (text) => readLine(text) || curve(text);

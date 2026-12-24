@@ -3,6 +3,7 @@ import { picture } from './picture.js';
 import { label as labelOf } from './latex.js';
 import { choose } from './choose.js';
 import { rows } from './rows.js';
+import { mendSets } from './struck.js';
 const NORMAL = 0.15, THICK = 0.26;
 let worker = null, ready = null, n = 0; const waiting = new Map();
 const ask = (m) => new Promise((ok, no) => { const id = n++; waiting.set(id, [ok, no]); worker.postMessage({ id, ...m }); });
@@ -32,7 +33,7 @@ export async function label(strokes) {
   return null;
 }
 async function one(strokes) {
-  const lists = []; for (const thick of [NORMAL, THICK]) lists.push(await ask({ pixels: picture(strokes, thick) })); const best = choose(lists);
+  const lists = []; for (const thick of [NORMAL, THICK]) lists.push(await ask({ pixels: picture(strokes, thick) })); let best = choose(lists); if (best) { const q = mendSets(best.text, strokes); best = { text: q.text, sure: best.sure && q.sure }; }
   return { offline: true, by: 2, kind: best ? 'equation' : 'none', sure: !!best?.sure, equation: best?.text || '', text: best ? `$${best.text}$` : '', shape: '', sketch: false, sizes: {} };
 }
 window.offlineReader = { read, label, lines: (strokes) => rows(strokes).length };

@@ -1,5 +1,5 @@
 // The most likely answers of the model, not only its first one. Only symbols the board can type are possible answers.
-export const USABLE = new Set([...'0123456789abcdefghiklmnopqrstuvwxyzABCDEFGHKLMNPQRSTUVWXYZ()+-./=<>[]^_{|},', '\\frac', '\\cfrac', '\\left', '\\right', '\\sqrt', '\\sin', '\\cos', '\\tan', '\\sec', '\\csc', '\\cot', '\\ln', '\\log', '\\arcsin', '\\arccos', '\\arctan', '\\exp', '\\pi', '\\theta', '\\cdot', '\\times', '\\div', '\\vert', '\\lvert', '\\rvert', '\\mid', '\\{', '\\}', '\\leq', '\\geq', '\\neq', '\\approx', '\\mathrm', '\\operatorname']);
+export const USABLE = new Set([...'0123456789abcdefghiklmnopqrstuvwxyzABCDEFGHKLMNPQRSTUVWXYZ()+-./=<>[]^_{|},', '\\frac', '\\cfrac', '\\left', '\\right', '\\sqrt', '\\sin', '\\cos', '\\tan', '\\sec', '\\csc', '\\cot', '\\ln', '\\log', '\\arcsin', '\\arccos', '\\arctan', '\\exp', '\\pi', '\\theta', '\\cdot', '\\times', '\\div', '\\vert', '\\lvert', '\\rvert', '\\mid', '\\{', '\\}', '\\leq', '\\geq', '\\neq', '\\approx', '\\mathrm', '\\operatorname', '\\in', '\\notin', '\\cup', '\\cap', '\\subset', '\\subseteq', '\\emptyset', '\\varnothing', '\\infty', '\\mathbb', '\\mathbf', '\\Bbbk', '\\epsilon', '\\varepsilon', ':', '\\colon']);
 const END = 2;
 /**
  * step(id, past): { logits, past } for the next piece. Returns up to `width` answers, best first: { out, score, clear }.

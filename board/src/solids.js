@@ -9,6 +9,8 @@ import { section, areas, faceFlat, partOf, partForm, spots, measured, measures, 
 import { cutFlat, circleOf } from './plate.js';
 import { place } from './join.js';
 import { inside } from './lasso.js';
+import { solutions, shown } from './solve.js';
+import { huesFor, letterOf, paint } from './hues.js';
 const TAU = 2 * Math.PI;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -228,7 +230,18 @@ export function link(from, piece, head = 58) {
 
 const measuresOf = (c) => measures(standard(c));
 let pad = null;
-export function drawSolid(g, card, T, w, h, px = 1) {
+/** What was revealed in the Solve list, drawn on the shape: lines with their length, and sections as a colored outline. */
+function drawSolved(g, card, T, w, h, o) {
+  const { P } = eye(card, w, h), list = solutions(card).filter((q) => card.solved.includes(q.k)), path = (pts, close) => { g.beginPath(); pts.forEach((p, i) => { const [x, y] = P(p); if (i) g.lineTo(x, y); else g.moveTo(x, y); }); if (close) g.closePath(); };
+  const hues = huesFor(card, T, card.shape === 'flat' && !card.round ? names(card.pts, card.tags).sides : []); o.notes.push(...list.map((q) => `${q.name}: $${paint(shown(q.v), hues)}$`));
+  g.save(); g.lineCap = g.lineJoin = 'round'; list.forEach((q, i) => {
+    const c = T.fills[i % T.fills.length], tex = shown(q.v).split(' \\approx')[0]; g.strokeStyle = g.fillStyle = c;
+    if (q.ring) { path(q.ring, true); if (!q.edge) { g.globalAlpha = 0.28; g.fill(); g.globalAlpha = 1; } g.lineWidth = 3.5; g.stroke(); }
+    for (const l of q.lines || []) { path(l); g.lineWidth = 3.5; g.stroke(); for (const p of l) { const [x, y] = P(p); g.beginPath(); g.arc(x, y, 4.5, 0, 7); g.fill(); } o.labels.push({ tex, c, line: l.map(P), out: P([0, 0, 0]) }); }
+  }); g.restore(); return o;
+}
+export function drawSolid(g, card, T, w, h, px = 1) { const o = drawModel(g, card, T, w, h, px); return card.solved?.length ? drawSolved(g, card, T, w, h, o) : o; }
+function drawModel(g, card, T, w, h, px) {
   const D = card.dims, notes = [], labels = [], cam = eye(card, w, h), { back, right, up, k, half, P } = cam, th = Math.atan2(back[1], back[0]);
   const slice = card.shape === 'slice', M = mesh(card.shape, D), H = 2.6;
   const light = unit([0.45, -0.35, 0.8]);
@@ -275,6 +288,7 @@ export function drawSolid(g, card, T, w, h, px = 1) {
   const tag = (p, tex, away = c0, c = T.line) => { const [x, y] = P(p), a = Math.atan2(y - away[1], x - away[0]); labels.push({ tex, c, at: [0, 0.6, -0.6, 1.2, -1.2, Math.PI].map((t) => { const u = Math.cos(a + t), s = Math.sin(a + t); return [x + 11 * u, y + 11 * s, 0.5 - 0.5 * u, 0.5 - 0.5 * s]; }) }); };
   /** A measurement that runs along the line it belongs to. key: which slider it opens. */
   const along = (p, q, tex, key, c = T.section, out = c0) => labels.push({ tex, c, key, line: [P(p), P(q)], out });
+  const hues = T.vars ? huesFor(card, T, card.shape === 'flat' && !card.round && !card.scaled ? names(card.pts, card.tags).sides : []) : {}, hue = (k, d = T.section) => hues[letterOf(card, k)] || d;
   const val = (name, v) => card.tags?.[name] ? texOf(card.tags[name]) : `${name} = ${String(+(+v).toFixed(6))}`;
   const named = card.show?.dims !== false;
 
@@ -325,20 +339,20 @@ export function drawSolid(g, card, T, w, h, px = 1) {
       if (tip && card.pts.some((q, i) => { const a = [q[0] - arc.c[0], q[1] - arc.c[1]], z = card.pts[(i + 1) % card.pts.length], b = [z[0] - arc.c[0], z[1] - arc.c[1]]; return Math.abs(a[0] * b[1] - a[1] * b[0]) < 0.01 * arc.r ** 2 && a[0] * b[0] + a[1] * b[1] < 0.01 * arc.r ** 2; })) { line([[...arc.c, 0], [...tip, 0]], T.section, 2.5); along([...arc.c, 0], [...tip, 0], `r = ${one(arc.r)}`, 'side:0', T.section, P([...card.pts.reduce((t, q) => [t[0] + q[0] / card.pts.length, t[1] + q[1] / card.pts.length], [0, 0]), 0])); }
       if (card.way !== undefined && !card.folded) { const l = foldLine(card.pts, card.way, card.at ?? 0.5), e = part(card.pts, l.o, l.e).ends; if (e) line(e.map((q, i) => [q[0] + l.e[0] * (i ? 1 : -1) * cam.size * 0.16, q[1] + l.e[1] * (i ? 1 : -1) * cam.size * 0.16, 0]), T.section, 2.5, [9, 7]); }
       const R = Math.hypot(...card.pts[0]), on3 = (q) => [...q, 0], see = (n) => card.show?.[n] !== false;
-      if (card.round === true) { if (see('sides')) { line([[0, 0, 0], [R, 0, 0]], T.section, 2.5); along([0, 0, 0], [R, 0, 0], card.tags?.r ? texOf(card.tags.r) : card.scaled ? `r = ${one(R)}` : 'r', 'side:0', T.section, [c0[0] + 1, c0[1] + 60]); } } else if (!card.round) {
+      if (card.round === true) { if (see('sides')) { line([[0, 0, 0], [R, 0, 0]], hue('r'), 2.5); along([0, 0, 0], [R, 0, 0], card.tags?.r ? texOf(card.tags.r) : card.scaled ? `r = ${one(R)}` : 'r', 'side:0', hue('r'), [c0[0] + 1, c0[1] + 60]); } } else if (!card.round) {
         const n = card.pts.length, L = names(card.pts, card.tags), S = sides(card.pts), m = P([...card.pts.reduce((t, q) => [t[0] + q[0] / n, t[1] + q[1] / n], [0, 0]), 0]);
         if (card.show?.deg) cornerMarks(g, labels, card.pts.map((q) => P(on3(q))), angles(card.pts), T.section, card.tags);
-        if (see('sides')) S.forEach((v, i) => along(on3(card.pts[i]), on3(card.pts[(i + 1) % n]), card.tags?.[`s${i}`] ? texOf(card.tags[`s${i}`]) : card.scaled ? one(v) : L.sides[i], `side:${i}`, T.line, m));
+        if (see('sides')) S.forEach((v, i) => along(on3(card.pts[i]), on3(card.pts[(i + 1) % n]), card.tags?.[`s${i}`] ? texOf(card.tags[`s${i}`]) : card.scaled ? one(v) : L.sides[i], `side:${i}`, hues[(card.tags?.[`s${i}`] || (card.scaled ? '' : L.sides[i]) || '')[0]] || T.line, m));
         if (see('corners')) card.pts.forEach((q, i) => { const [x, y] = P(on3(q)), a = P(on3(card.pts[(i + 1) % n])), b = P(on3(card.pts[(i + n - 1) % n])), u = unit([a[0] - x, a[1] - y, 0]), v = unit([b[0] - x, b[1] - y, 0]), s = unit([-(u[0] + v[0]), -(u[1] + v[1]), 0]); g.beginPath(); g.arc(x, y, 3.5, 0, 7); g.fillStyle = T.line; g.fill(); labels.push({ tex: L.corners[i], c: T.line, at: [[x + s[0] * 16, y + s[1] * 16, 0.5, 0.5]] }); });
       }
     }
     if (card.shape === 'fold') { if (F.line) line(F.line, T.section, 2.5, [9, 7]); if (D.angle > 0 && D.angle < 180) line(F.arc, T.section, 3); tag(F.arc[12], degrees(D.angle), P(mid(F.arc[0], F.arc[24]).map((v, i) => 2 * v - F.arc[12][i])), T.section); }
-    if (card.shape === 'pull' && show) { const q = card.pts.reduce((m, p) => (P([...p, 0])[0] < P([...m, 0])[0] ? p : m)); along([...q, -D.h / 2], [...q, D.h / 2], `h = ${one(D.h)}`, 'h', T.line); if (card.round === true) { line([[0, 0, D.h / 2], [cam.size ? Math.hypot(...card.pts[0]) : 0, 0, D.h / 2]], T.section, 3); along([0, 0, D.h / 2], [Math.hypot(...card.pts[0]), 0, D.h / 2], `r = ${one(Math.hypot(...card.pts[0]))}`, null); } }
+    if (card.shape === 'pull' && show) { const q = card.pts.reduce((m, p) => (P([...p, 0])[0] < P([...m, 0])[0] ? p : m)); along([...q, -D.h / 2], [...q, D.h / 2], `h = ${one(D.h)}`, 'h', hue('h')); if (card.round === true) { line([[0, 0, D.h / 2], [cam.size ? Math.hypot(...card.pts[0]) : 0, 0, D.h / 2]], T.section, 3); along([0, 0, D.h / 2], [Math.hypot(...card.pts[0]), 0, D.h / 2], `r = ${one(Math.hypot(...card.pts[0]))}`, null); } }
     if (card.shape === 'spin' && show && D.turn >= 360) {
       const nm = spinName(card.pts, card.round, axisOf(card)), z = F.H / 2;
       if (nm === 'Cone' || nm === 'Cylinder' || nm === 'Sphere') { const e = [F.R * Math.cos(th + 1.15), F.R * Math.sin(th + 1.15), nm === 'Sphere' ? 0 : -z], o = [0, 0, e[2]]; line([o, e], T.section, 3); along(o, e, `r = ${one(F.R)}`, null); if (nm !== 'Sphere') along([0, 0, -z], [0, 0, z], `h = ${one(F.H)}`, null, T.section, [c0[0] + 60, c0[1]]); }
     }
-    if (card.shape === 'part' && card.of === undefined && named) for (const z of Object.values(measured(standard(card)).reduce((o, q) => { const at = (e) => (e.b ? dot(mid(e.a, e.b), back) - 0.6 * dot(mid(e.a, e.b), up) - (e.k === 'h' ? 0.8 * dot(mid(e.a, e.b), right) : 0) : 0); if (!o[q.k] || at(q) > at(o[q.k])) o[q.k] = q; return o; }, {}))) { const b = z.b || z.all.reduce((m, q) => (dot(q, back) + 0.4 * dot(q, right) > dot(m, back) + 0.4 * dot(m, right) ? q : m)); if (z.k === 'r' || z.b === undefined || 'r' in measuresOf(card)) line([z.a, b], T.section, 3); along(z.a, b, `${z.k} = ${one(z.v)}`, z.k, 'r' in measuresOf(card) ? T.section : T.line); }
+    if (card.shape === 'part' && card.of === undefined && named) for (const z of Object.values(measured(standard(card)).reduce((o, q) => { const at = (e) => (e.b ? dot(mid(e.a, e.b), back) - 0.6 * dot(mid(e.a, e.b), up) - (e.k === 'h' ? 0.8 * dot(mid(e.a, e.b), right) : 0) : 0); if (!o[q.k] || at(q) > at(o[q.k])) o[q.k] = q; return o; }, {}))) { const b = z.b || z.all.reduce((m, q) => (dot(q, back) + 0.4 * dot(q, right) > dot(m, back) + 0.4 * dot(m, right) ? q : m)); if (z.k === 'r' || z.b === undefined || 'r' in measuresOf(card)) line([z.a, b], hue(z.k), 3); along(z.a, b, card.tags?.[z.k] ? texOf(card.tags[z.k]) : `${z.k} = ${one(z.v)}`, z.k, hue(z.k)); }
     cutTop();
     axes3(true); return { labels, notes, avoid: [] };
   }
@@ -391,9 +405,9 @@ export function drawSolid(g, card, T, w, h, px = 1) {
     // equator: the near half solid, the far half dashed
     const half = (a) => Array.from({ length: 61 }, (_, i) => { const u = th + a + (Math.PI * i) / 60; return [D.r * Math.cos(u), D.r * Math.sin(u), 0]; });
     line(half(-Math.PI / 2), T.line, 2.2); line(half(Math.PI / 2), T.line, 2, [8, 7]);
-    const e = [D.r * Math.cos(th + 1.1), D.r * Math.sin(th + 1.1), 0]; line([[0, 0, 0], e], T.section, 3.5);
-    g.beginPath(); g.arc(x, y, 5, 0, 7); g.fillStyle = T.section; g.fill();
-    if (named) along([0, 0, 0], e, val('r', D.r), 'r', T.section, [c0[0], c0[1] + 60]);
+    const e = [D.r * Math.cos(th + 1.1), D.r * Math.sin(th + 1.1), 0]; line([[0, 0, 0], e], hue('r'), 3.5);
+    g.beginPath(); g.arc(x, y, 5, 0, 7); g.fillStyle = hue('r'); g.fill();
+    if (named) along([0, 0, 0], e, val('r', D.r), 'r', hue('r'), [c0[0], c0[1] + 60]);
     cutTop();
     axes3(true); return { labels, notes, avoid: [] };
   }
@@ -409,24 +423,24 @@ export function drawSolid(g, card, T, w, h, px = 1) {
   const chains = (list) => { const out = []; for (const [a, b] of list) { const e = out.find((c2) => c2[c2.length - 1] === a || c2[c2.length - 1] === b || c2[0] === a || c2[0] === b); if (!e || M.v.length < 40) { out.push([a, b]); continue; } if (e[e.length - 1] === a) e.push(b); else if (e[e.length - 1] === b) e.push(a); else if (e[0] === a) e.unshift(b); else e.unshift(a); } return out; };
   chains(hid).forEach((i) => line(i.map((j) => M.v[j]), T.line, 2, [8, 7]));
   const axis = card.shape !== 'box' && card.shape !== 'cube', hh = D.h / 2;
-  if (axis && named) { line([[0, 0, -hh], [0, 0, hh]], T.section, 3, [9, 7]); const [x, y] = P([0, 0, -hh]); g.beginPath(); g.arc(x, y, 4, 0, 7); g.fillStyle = T.section; g.fill(); }
+  if (axis && named) { line([[0, 0, -hh], [0, 0, hh]], hue('h'), 3, [9, 7]); const [x, y] = P([0, 0, -hh]); g.beginPath(); g.arc(x, y, 4, 0, 7); g.fillStyle = hue('h'); g.fill(); }
   const round = 'r' in D, rimZ = card.shape === 'cylinder' && back[2] > 0 ? hh : -hh, rimP = [D.r * Math.cos(th + 1.15), D.r * Math.sin(th + 1.15), rimZ];
-  if (round && named) line([[0, 0, rimZ], rimP], T.section, 3.5);
+  if (round && named) line([[0, 0, rimZ], rimP], hue('r'), 3.5);
   cutFill();
   layer(F.filter((f) => f.front), T.solid, 0.42);
   chains(seen).forEach((i) => line(i.map((j) => M.v[j]), T.line, 2.8));
   if (named) {
-    if (axis) along([0, 0, -hh], [0, 0, hh], val('h', D.h), 'h', T.section, [c0[0] + 60, c0[1]]);
-    if (round) along([0, 0, rimZ], rimP, val('r', D.r), 'r', T.section, [c0[0], c0[1] + (rimZ > 0 ? 200 : -200)]);
+    if (axis) along([0, 0, -hh], [0, 0, hh], val('h', D.h), 'h', hue('h'), [c0[0] + 60, c0[1]]);
+    if (round) along([0, 0, rimZ], rimP, val('r', D.r), 'r', hue('r'), [c0[0], c0[1] + (rimZ > 0 ? 200 : -200)]);
     if (card.shape === 'box') {
       const [x, y, z] = [D.l / 2, D.w / 2, D.h / 2], sx = back[0] >= 0 ? 1 : -1, sy = back[1] >= 0 ? 1 : -1, b = back[2] >= 0 ? -1 : 1;
-      along([-x, sy * y, b * z], [x, sy * y, b * z], val('l', D.l), 'l', T.line); along([sx * x, -y, b * z], [sx * x, y, b * z], val('w', D.w), 'w', T.line);
-      const ends = [[x, y], [x, -y], [-x, y], [-x, -y]].sort((p, q) => P([...p, 0])[0] - P([...q, 0])[0]); along([...ends[0], -z], [...ends[0], z], val('h', D.h), 'h', T.line);
+      along([-x, sy * y, b * z], [x, sy * y, b * z], val('l', D.l), 'l', hue('l')); along([sx * x, -y, b * z], [sx * x, y, b * z], val('w', D.w), 'w', hue('w'));
+      const ends = [[x, y], [x, -y], [-x, y], [-x, -y]].sort((p, q) => P([...p, 0])[0] - P([...q, 0])[0]); along([...ends[0], -z], [...ends[0], z], val('h', D.h), 'h', hue('h'));
     } else if (card.shape === 'cube') {
-      const q = D.s / 2; { const y = (back[1] >= 0 ? 1 : -1) * q, z = (back[2] >= 0 ? -1 : 1) * q; along([-q, y, z], [q, y, z], val('s', D.s), 's', T.line); }
+      const q = D.s / 2; { const y = (back[1] >= 0 ? 1 : -1) * q, z = (back[2] >= 0 ? -1 : 1) * q; along([-q, y, z], [q, y, z], val('s', D.s), 's', hue('s')); }
     } else if ('s' in D) {
       const edges = Array.from({ length: D.n }, (_, i) => [M.v[i], M.v[(i + 1) % D.n]]), front = (e) => dot(mid(...e), [back[0], back[1], 0]), e = edges.reduce((a, b) => (front(b) > front(a) ? b : a));
-      along(...e, val('s', D.s), 's', T.line); if (!card.quiet) notes.push(`The base has ${D.n} equal sides and equal angles.`);
+      along(...e, val('s', D.s), 's', hue('s')); if (!card.quiet) notes.push(`The base has ${D.n} equal sides and equal angles.`);
     }
   }
   cutTop();

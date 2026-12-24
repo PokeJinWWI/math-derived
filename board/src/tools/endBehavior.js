@@ -3,7 +3,7 @@
 // That keeps the term's own curve still on the screen while the graph settles onto it.
 import { ktex, kneg, kr, R } from '../num.js';
 
-export const lead = (sol) => (sol?.kind === 'fn' && sol.lead) || null;
+export const lead = (sol) => (sol?.kind === 'fn' && !sol.dom && sol.lead) || null;
 export const leadAt = ({ c, p }) => (x) => c.v * x ** p;
 /** The highest-power term in LaTeX, as an equation. */
 export function leadTex({ c, p }) {

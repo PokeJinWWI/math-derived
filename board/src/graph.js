@@ -3,6 +3,7 @@
 import { members, crossings, famTex } from './analyze.js';
 import { snap, K, ktex, kpi, R, kzero, eqTex, lineTex, ptTex } from './num.js';
 import { clamp } from './theme.js';
+import { holds, wholes } from './sets.js';
 import { outlines, curveOf } from './tools/revolve.js';
 import { lead, leadAt, leadTex, conclusion } from './tools/endBehavior.js';
 
@@ -187,8 +188,10 @@ export function drawGraph(g, card, sols, base, w, h, names = []) {
       if (at.length) named.push({ tex: leadTex(far), c: base.hole, at });
       if (show.answer) notes.push(...conclusion(far));
     }
-    const fam = sol.fams.flatMap((m) => members(m, x0, x1));
+    const inside2 = (k) => !sol.dom || holds(sol.dom, k.v), fam = sol.fams.flatMap((m) => members(m, x0, x1)).filter(inside2); if (sol.dom && !sol.dom.length) notes.push('No $x$ makes this condition true, so there is no curve.');
     trace(sol.f, x0, x1, [...sol.va, ...fam, ...sol.holes.map((o) => o.x)].map((k) => k.v), X, Y, w, h).forEach(paint);
+    if (sol.apart) { const l = wholes(sol.dom, x0, x1); if (l.length > 200) notes.push('Zoom in to see the separate points.'); else for (const n of l) { const y = sol.f(n), px = X(n), py = Y(y); if (Number.isFinite(y) && py >= 0 && py <= h) dots.push([px, py, T.curve]); } } // a graph over the integers is a row of points
+    for (const q of sol.ends || []) { const px = X(q.x.v), py = Y(q.y.v); if (px >= 0 && px <= w && py >= 0 && py <= h) dots.push([px, py, T.curve, q.open]); } // where the condition starts and stops
     if (show.asym) {
       const lines = [...sol.va.map((k) => vert(k)), ...sol.ha.map(flat), ...sol.slant.map((s) => ({ p: [0, s.b.v], d: [1, s.m.v], tex: lineTex(s.m, s.b) }))];
       count(lines, dashed, lines.length === 1 ? 'asymptote' : 'asymptotes');
@@ -204,7 +207,7 @@ export function drawGraph(g, card, sols, base, w, h, names = []) {
     }
     if (show.ints) {
       let list = sol.xint;
-      if (sol.xfams.length) { list = sol.xfams.flatMap((m) => members(m, x0, x1)); notes.push(`$x$-intercepts: ${sol.xfams.map((m) => `$${famTex(m)}$`).join(' and ')}, where $n$ is any integer.`); }
+      if (sol.xfams.length) { list = sol.xfams.flatMap((m) => members(m, x0, x1)).filter(inside2); notes.push(`$x$-intercepts: ${sol.xfams.map((m) => `$${famTex(m)}$`).join(' and ')}, where $n$ is any integer.`); }
       if (!sol.sureX) { list = crossings(sol.f, x0, x1); notes.push('The $x$-intercepts were found by searching this window. There may be others, for example where the curve only touches the axis.'); }
       const zero = K(0); zero.q = [R(0), R(0)];
       if (sol.zero) notes.push('The graph lies on the $x$-axis.');

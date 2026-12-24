@@ -25,8 +25,9 @@ function tokens(s) {
       if (name) { out.push({ k: name === 'pi' || name === 'theta' ? 'v' : 'f', v: name }); i += name.length; } else { out.push({ k: 'v', v: c }); i++; }
       continue;
     }
+    if (c === 'ε') { out.push({ k: 'v', v: c }); i++; continue; }
     if ('+-*/^()|_'.includes(c)) { out.push({ k: c, v: c }); i++; continue; }
-    if ('<>≤≥'.includes(c)) fail('Inequalities are not in this version. Type an equation with =.');
+    if ('<>≤≥∈∉∪∩∞ℝℤℕℚ'.includes(c)) fail('Put a condition after a comma, as in y = x^2, x > 0. A set by itself, such as {x | x > 2}, goes on a number line.');
     if (c === ',') fail('Type one equation at a time, without commas.');
     fail(`I can't read the symbol "${c}".`);
   }
@@ -144,7 +145,7 @@ export function toTex(n) {
   const par = (s) => `\\left(${s}\\right)`, wrap = (m, p) => (prec(m) < p ? par(toTex(m)) : toTex(m));
   switch (n.t) {
     case 'n': return n.v;
-    case 'v': return n.n;
+    case 'v': return n.n === 'ε' ? '\\varepsilon' : n.n;
     case 'pi': return '\\pi';
     case 'e': return 'e';
     case 'call': return `${n.n}\\!${par(toTex(n.a))}`;

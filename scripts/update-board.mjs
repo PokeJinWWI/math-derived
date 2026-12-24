@@ -23,6 +23,11 @@ try {
   for (const d of ['src', 'test']) cpSync(join(from, d), join(tmp, d), { recursive: true, filter: (f) => !skip.test(f) });
 
   let js = readFileSync(join(tmp, 'src/main.js'), 'utf8');
+  // the AI Blackboard talks to an AI service, so no part of it is copied
+  js = cut(js, 'the AI Blackboard', /^\/\/ ---- the AI Blackboard\.[\s\S]*?^\/\/ ---- end of the AI Blackboard\n+/m, '');
+  js = cut(js, 'the AI Blackboard\'s code', /^import \{ makeWindow, makePlayer \} from '\.\.\/ai\/blackboard\.js';\n/m, '');
+  js = cut(js, 'the AI Blackboard\'s button', /^ *if \(helper\?\.plans[^\n]*\n/m, '');
+  const look = join(tmp, 'src/style.css'); writeFileSync(look, cut(readFileSync(look, 'utf8'), 'the AI Blackboard\'s look', /^#aiwin \{[\s\S]*?^\.inside [^\n]*\n/m, ''));
   // only the offline reader stays: no pictures of the ink, no requests, no choice between two readers
   js = `// The handwriting reader comes first. It gets its files the first time something is read.\nimport '../reader/page.js';\n${js}`;
   js = cut(js, 'the picture that was sent', /^\/\*\* Only the selected ink, black on white\. \*\/\nfunction picture\(list\) \{\n[\s\S]*?\n\}\n/m, '');
@@ -66,7 +71,7 @@ async function bytes(file) { const r = await fetch(new URL(file, import.meta.url
   // the last check: no other place to send anything to, anywhere in the copy. Only the reader may fetch, once, its own files
   const own = 'fetch(new URL(file, import.meta.url))';
   for (const f of readdirSync(tmp, { recursive: true }).filter((x) => /\.(js|html|css)$/.test(x) && !/\.test\.js$/.test(x))) {
-    const text = readFileSync(join(tmp, f), 'utf8'), bad = (f === join('reader', 'worker.js') ? text.replace(own, '') : text).match(/\bhelper\b|\/api\/|\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|groq|openrouter|gemini/i);
+    const text = readFileSync(join(tmp, f), 'utf8'), bad = (f === join('reader', 'worker.js') ? text.replace(own, '') : text).match(/\bhelper\b|\/api\/|\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon|groq|openrouter|gemini|aiBoard|aiwin|AI Blackboard/i);
     if (bad) throw new Error(`${f} still has "${bad[0]}" in it, so nothing was changed.`);
   }
   rmSync(out, { recursive: true, force: true });

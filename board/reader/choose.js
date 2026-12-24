@@ -18,7 +18,7 @@ const TRIG = /^(sin|cos|tan|sec|csc|cot)$/, walk = (n, f) => { if (!n) return; f
 function odd(s) {
   let cost = 0; try { if (!readCurve(s)) readAll(s); } catch { cost += 4; }
   if ((s.match(/\(/g) || []).length !== (s.match(/\)/g) || []).length) cost += 1.5;
-  const names = new Set(); for (const side of s.split(/[=<>≤≥≈≠,]+/)) try {
+  const names = new Set(); for (const side of s.split(/[=<>≤≥≈≠,∈∉∪∩⊂⊆∅∞ℝℤℕℚ𝕎{}[\]]+/u).filter((q) => q.trim())) try {
     const tree = parseExpr(side, { calls: true }); letters(tree, names);
     walk(tree, (n) => { if (n.t === 'f' && TRIG.test(n.n)) { const l = letters(n.a); if (l.size && ![...l].some((c) => 'xyt'.includes(c) || c === '\\theta')) cost += 1.5; } // sin B is rare, sin(Bx) is not
       if (n.t === '*' && n.imp && n.b.t === 'n') cost += 2; }); // nobody writes A5
@@ -30,7 +30,7 @@ export function choose(lists) {
   const all = new Map(), tops = [];
   lists.forEach((list, k) => {
     const mine = new Map();
-    for (const { out, score: raw, clear } of list) for (const fixed of new Set([out, mend(out)])) { const same = fixed.length === out.length, score = raw - (same ? 0 : 0.5), text = typed(fixed), key = text && text.length <= 200 && !/[\\{}"`;\n]/.test(text) && mathTex(text); if (!key) continue; const q = mine.get(key); if (!q || q.score < score) mine.set(key, { text, score, plain: clear && same }); }
+    for (const { out, score: raw, clear } of list) for (const fixed of new Set([out, mend(out)])) { const same = fixed.length === out.length, score = raw - (same ? 0 : 0.5), text = typed(fixed), key = text && text.length <= 200 && !/[\\"`;\n]/.test(text) && mathTex(text); if (!key) continue; const q = mine.get(key); if (!q || q.score < score) mine.set(key, { text, score, plain: clear && same }); }
     tops.push([...mine].sort((a, b) => b[1].score - a[1].score)[0]);
     for (const [key, q] of mine) { const o = all.get(key) || { text: q.text, plain: true, p: lists.map(() => -7) }; o.p[k] = q.score; o.plain &&= q.plain; all.set(key, o); }
   });

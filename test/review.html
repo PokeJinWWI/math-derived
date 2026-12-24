@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><title>Review</title>
+<style>body{background:#000;margin:8px;color:#fff;font:13px sans-serif}.row{display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap}.t{position:relative;width:470px;height:330px;overflow:hidden}.t>canvas{width:470px;height:330px;display:block}.t b{position:absolute;left:4px;top:2px;z-index:3;color:#0f0;background:#000}.labels{font-size:15px!important}#s{position:fixed;left:-2000px;width:470px;height:330px}</style>
+<div id="s"></div><div id="o"></div>
+<script type="module">
+import 'katex/dist/katex.min.css'; import '/src/style.css';
+import { bySlug, units } from '/src/content/index.js'; import { typeBySlug } from '/src/content/problems/index.js'; import { Stage } from '/src/stage.js';
+// ?u=2 or ?f=slug,slug  (&only=2,4 for steps, &mid=1 for mid-transition frames, &p={"a":2} to set sliders)
+const q = new URLSearchParams(location.search), st = new Stage(document.getElementById('s'));
+const F = q.get('f') ? q.get('f').split(',').map((s) => bySlug.get(s) || typeBySlug.get(s)) : units.find((u) => u.n === +q.get('u')).formulas;
+const over = JSON.parse(q.get('p') || '{}');
+await document.fonts.ready;
+const shot = (sc, t, name) => { const p = Object.fromEntries(Object.entries(sc.params || {}).map(([k, v]) => [k, over[k] ?? v[0]])); st.sc = sc; st.orbit = [0, 0]; st.params = p; st.t = t; st.frame(); const c = document.createElement('canvas'), s = st.renderer.domElement; c.width = s.width; c.height = s.height; c.getContext('2d').drawImage(s, 0, 0); const d = document.createElement('div'); d.className = 't'; const l = st.labelBox.cloneNode(true); d.innerHTML = `<b>${name}</b>`; d.append(c, l); return d; };
+for (const f of F) { const r = document.createElement('div'); r.className = 'row'; const only = q.get('only')?.split(',').map(Number); f.steps.forEach((_, i) => { if (!only || only.includes(i)) r.append(shot(f, i - (q.get('mid') ? 0.5 : 0), f.slug + ' ' + i)); }); if (f.memory?.scene && !only) r.append(shot(f.memory.scene, 0, f.slug + ' memory')); document.getElementById('o').append(r); }
+document.title = 'ready';
+</script>

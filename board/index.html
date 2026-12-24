@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' data: blob:; connect-src 'self' ws:; form-action 'none'">
+<title>Math Board · Math, derived</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+</head>
+<body>
+<div id="app">
+  <main id="board" aria-label="Board">
+    <div id="plots"></div>
+    <canvas id="ink"></canvas><canvas id="live"></canvas>
+    <div id="hello"></div>
+  </main>
+  <div id="bigname" hidden></div>
+  <div id="frame" hidden><i></i><i></i><i></i><i></i></div>
+  <div id="knobs" hidden></div>
+  <div id="strip" role="toolbar" aria-label="Tools for the selection" hidden></div>
+  <div id="say" role="status" hidden></div>
+  <nav id="dial" aria-label="Board tools"></nav>
+  <div id="fan" role="toolbar" aria-label="Pen color and thickness" hidden></div>
+  <nav id="pagebar" aria-label="Pages"></nav>
+  <div id="eqbox" class="pop" hidden>
+    <p id="note" role="status" hidden></p>
+    <form id="eqform" autocomplete="off">
+      <input id="eq" type="text" aria-label="Equation or solid" placeholder="y = x^2 - 4  or  cuboid(3, 4, 5)" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
+      <button type="button" id="keys" aria-expanded="false" aria-label="Keypad" data-tip="Keypad"></button>
+      <button type="button" id="into" hidden>Add to graph</button>
+      <button type="submit" id="draw" class="main">Graph</button>
+      <button type="button" id="cancel" aria-label="Close" data-tip="Close"></button>
+    </form>
+    <div id="preview" aria-live="polite"></div>
+    <div id="pad" hidden></div>
+  </div>
+  <div id="shapelist" class="pop" hidden></div>
+  <div id="toollist" class="pop" hidden></div>
+  <div id="numpad" class="pop" hidden></div>
+  <div id="pages" class="pop" hidden></div>
+  <div id="menu" class="pop" hidden></div>
+  <div id="tip" hidden></div>
+  <div id="toast" role="status"></div>
+</div>
+<dialog id="win"></dialog>
+<dialog id="help"></dialog>
+<div id="print"></div>
+<input id="file" type="file" accept=".json,application/json" hidden>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
